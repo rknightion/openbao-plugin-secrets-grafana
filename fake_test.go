@@ -209,8 +209,8 @@ func parseCall(r *http.Request) (fakeCall, bool) {
 		call.cloud = true
 		call.place, path, _ = strings.Cut(rest, "/")
 
-		if path == "" {
-			call.kind = "stack"
+		if path == "" || path == "connections" {
+			call.kind, call.id = "stack", path
 
 			return call, true
 		}
@@ -323,13 +323,26 @@ func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request, atStack bool
 }
 
 func (f *fakeGrafana) describeStack(w http.ResponseWriter, call fakeCall) {
-	if call.place != "example" {
+	if call.place != "example" && call.place != "123456" {
 		complain(w, http.StatusConflict, "Value must be id or slug")
 
 		return
 	}
 
-	reply(w, http.StatusOK, map[string]any{"id": 123456, "url": f.stackURL})
+	if call.id == "connections" {
+		reply(w, http.StatusOK, map[string]any{"otlpHttpUrl": "https://otlp.example.com"})
+
+		return
+	}
+
+	reply(w, http.StatusOK, map[string]any{
+		"id": 123456, "url": f.stackURL,
+		"hmInstancePromId": 11, "hmInstancePromUrl": "https://prometheus.example.com",
+		"hlInstanceId": 22, "hlInstanceUrl": "https://loki.example.com",
+		"htInstanceId": 33, "htInstanceUrl": "https://tempo.example.com",
+		"hpInstanceId": 44, "hpInstanceUrl": "https://pyroscope.example.com",
+		"agentManagementInstanceId": 55, "agentManagementInstanceUrl": "https://fleet.example.com",
+	})
 }
 
 func (f *fakeGrafana) team(w http.ResponseWriter, r *http.Request, call fakeCall) {
@@ -415,6 +428,7 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 		// One of these for each kind of token, null for no expiry.
 		Expiration *string `json:"expiration"`
 		ExpiresAt  *string `json:"expiresAt"`
+		Realms     any     `json:"realms,omitempty"`
 	}
 
 	items := []item{}
@@ -469,6 +483,7 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 			// Cloud side, to be stricter than the real one.
 			if strings.Contains(identity.Name, wanted+query.Get("name")) {
 				add(identity.ID, identity.Name, identity.Disabled)
+				items[len(items)-1].Realms = identity.Body["realms"]
 			}
 		}
 	}

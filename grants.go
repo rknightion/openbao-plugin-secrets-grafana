@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/openbao/openbao/sdk/v2/logical"
@@ -30,6 +29,7 @@ const (
 // Its client talks to the Grafana itself, not through the Cloud API.
 type grants struct {
 	client   *client
+	stack    *cloudStack
 	roleUIDs []string
 	teamIDs  []string
 	joined   time.Time
@@ -67,10 +67,17 @@ func (b *backend) prepareGrants(ctx context.Context, s logical.Storage, cfg *con
 // addHelper makes an Admin account on a stack for the calls that the Cloud API
 // does not pass on. It lives until the grants are assigned.
 func (b *backend) addHelper(ctx context.Context, s logical.Storage, cfg *config, c *client, t target, g *grants) error {
-	address, err := c.stackURL(ctx, t.Stack)
+	stack, err := c.needStack(ctx, t.Stack)
 	if err != nil {
 		return err
 	}
+
+	address, err := stack.address()
+	if err != nil {
+		return err
+	}
+
+	g.stack = stack
 
 	now := b.now()
 	expires := now.Add(helperLife).Unix()
@@ -193,32 +200,6 @@ func (g *grants) settle(ctx context.Context, wait time.Duration) error {
 	case <-time.After(time.Until(g.joined.Add(wait))):
 		return nil
 	}
-}
-
-// stackURL returns the address of a stack's own Grafana.
-func (c *client) stackURL(ctx context.Context, stack string) (string, error) {
-	const operation = "find_stack"
-
-	var out struct {
-		URL string `json:"url"`
-	}
-
-	err := c.do(ctx, operation, http.MethodGet, "/instances/"+url.PathEscape(stack), nil, nil, &out)
-
-	// The Cloud API answers 409 for a stack that it does not know.
-	if status := statusOf(err); status == http.StatusConflict || status == http.StatusNotFound {
-		return "", badRequest("stack: Grafana Cloud has no stack %q", stack)
-	}
-
-	if err != nil {
-		return "", err
-	}
-
-	if !strings.HasPrefix(out.URL, "https://") {
-		return "", &apiError{Operation: operation, Message: "the address of the stack is not https"}
-	}
-
-	return strings.TrimRight(out.URL, "/"), nil
 }
 
 func (c *client) rbacRoles(ctx context.Context) ([]object, error) {

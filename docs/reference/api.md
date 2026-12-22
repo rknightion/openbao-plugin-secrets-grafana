@@ -66,7 +66,7 @@ For `access_policy_token`, give `access_policy`, or both `scopes` and `realms`:
 | --- | --- |
 | `access_policy` | Name of an existing access policy |
 | `scopes` | Create a policy for each lease with these scopes, such as `metrics:write,logs:write` |
-| `realms` | JSON list of what the created policy covers, such as `[{"type":"stack","identifier":"123456"}]`. `type` is `stack` or `org`. A realm can have `labelPolicies`, such as `[{"selector":"{env=\"dev\"}"}]` |
+| `realms` | JSON list of what the created policy covers, such as `[{"type":"stack","identifier":"123456"}]`. `type` is `stack` or `org`. `identifier` is the numeric ID, or for a stack also its slug, such as `example`. A realm can have `labelPolicies`, such as `[{"selector":"{env=\"dev\"}"}]` |
 | `allowed_subnets` | Networks that may use the created policy, such as `192.0.2.0/24` |
 | `region` | Region of the policy. Falls back to the one in `config` |
 
@@ -76,6 +76,8 @@ A name that contains a comma needs a list in a JSON request body: `bao write gra
 
 Read. Issues a credential under a renewable lease.
 
+Give `ttl` for a shorter credential: `bao read grafana/creds/ci ttl=5m`. It can be up to the role's `max_ttl`. The token's expiry in Grafana follows it, and the lease cannot be renewed past it.
+
 | Field | Meaning |
 | --- | --- |
 | `token` | The credential |
@@ -84,6 +86,21 @@ Read. Issues a credential under a renewable lease.
 | `credential_type` | As in the role |
 | `expires_at` | When the token expires in Grafana if nothing deletes it first |
 | `stack` or `region` | Where it lives, in `cloud` mode |
+| `url` | For a service account token: the address of its Grafana |
+
+An access policy token that covers exactly one stack comes with what a collector needs to use it:
+
+| Field | Meaning |
+| --- | --- |
+| `stack_id` | Numeric ID of the stack |
+| `otlp_url`, `otlp_username` | For OpenTelemetry. The URL is what `OTEL_EXPORTER_OTLP_ENDPOINT` takes |
+| `prometheus_url`, `prometheus_username` | Base address, without a path such as `/api/prom/push` |
+| `loki_url`, `loki_username` | The same, without `/loki/api/v1/push` |
+| `tempo_url`, `tempo_username` | |
+| `pyroscope_url`, `pyroscope_username` | |
+| `fleet_management_url`, `fleet_management_username` | |
+
+The user names are for basic authentication, with the token as the password. In `cloud` mode, `url` and these fields need `stacks:read` on the parent. Without it, they are left out.
 
 | Error | Cause |
 | --- | --- |

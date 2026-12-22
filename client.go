@@ -43,6 +43,8 @@ type object struct {
 	Disabled bool
 	// Expires is in Unix seconds. 0 means never.
 	Expires int64
+	// Realms are where an access policy applies.
+	Realms []realm
 }
 
 // unixTime reads a time from Grafana. One it cannot read counts as none, because
@@ -505,11 +507,12 @@ func (c *client) createAccountToken(ctx context.Context, stack, accountID, name 
 // Access policies.
 
 type identified struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Token     string `json:"token"`
-	Status    string `json:"status"`
-	ExpiresAt string `json:"expiresAt"`
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Token     string  `json:"token"`
+	Status    string  `json:"status"`
+	ExpiresAt string  `json:"expiresAt"`
+	Realms    []realm `json:"realms"`
 }
 
 func regionQuery(region string) url.Values {
@@ -562,7 +565,7 @@ func (c *client) listCloud(ctx context.Context, operation, path string, query ur
 
 		for _, item := range out.Items {
 			objects = append(objects, object{
-				ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive", Expires: unixTime(item.ExpiresAt),
+				ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive", Expires: unixTime(item.ExpiresAt), Realms: item.Realms,
 			})
 		}
 

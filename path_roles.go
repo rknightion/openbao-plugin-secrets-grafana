@@ -30,7 +30,7 @@ var (
 	policyFields     = []string{"access_policy", "scopes", "realms", "allowed_subnets", "region"}
 	digitsOnly       = regexp.MustCompile(`^[0-9]+$`)
 	realmTypes       = []string{"org", "stack"}
-	realmDescription = `Where the access policy applies: a JSON list such as [{"type":"stack","identifier":"123456"}]. type is org or stack. A realm can also have labelPolicies, a list of {"selector":"{env=\"dev\"}"}.`
+	realmDescription = `Where the access policy applies: a JSON list such as [{"type":"stack","identifier":"123456"}]. type is org or stack. identifier is the numeric ID, or for a stack also its slug. A realm can also have labelPolicies, a list of {"selector":"{env=\"dev\"}"}.`
 )
 
 type realm struct {
@@ -440,8 +440,16 @@ func parseRealms(raw []any) ([]realm, error) {
 			return nil, badRequest("realms: type must be org or stack")
 		}
 
-		if !digitsOnly.MatchString(item.Identifier) {
-			return nil, badRequest("realms: identifier must be the numeric ID of the %s, as a string", item.Type)
+		if digitsOnly.MatchString(item.Identifier) {
+			continue
+		}
+
+		if item.Type == "org" {
+			return nil, badRequest("realms: identifier of an org must be its numeric ID, as a string")
+		}
+
+		if !slugPattern.MatchString(item.Identifier) {
+			return nil, badRequest("realms: identifier of a stack must be its slug, such as example, or its numeric ID, as a string")
 		}
 	}
 

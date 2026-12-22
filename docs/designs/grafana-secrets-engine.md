@@ -108,6 +108,7 @@ flowchart LR
 | `grafana` | A service account with the Admin basic role. Where the edition has RBAC: the permissions to read, create, write and delete service accounts, and those [for RBAC roles and teams](existing-roles-and-teams.md#who-may-grant-what) |
 | `cloud`, access policy tokens | `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete` |
 | `cloud`, service account tokens | `stack-service-accounts:write`, and `stacks:read` for roles with `rbac_roles` or `teams` |
+| `cloud`, addresses in responses, and stack slugs in `realms` | `stacks:read` |
 | Rotation in `grafana` mode | Nothing more |
 | Rotation in `cloud` mode | The three `accesspolicies` scopes, and `region` in the config |
 
@@ -148,7 +149,9 @@ With `verify_connection`, a write makes one read call: a service account search 
 
 **`role` fields.** `credential_type` (`service_account_token`, the default, or `access_policy_token`); the identity fields from section 2; `stack` (`cloud` mode, required for service account tokens); `region` (access policy tokens, falls back to the config's); `ttl`; `max_ttl`. A write replaces the whole role, so a role can move from attach to create without leftovers. `ttl` defaults to one hour, and `max_ttl` to the same as `ttl`, so that a short lease never carries a long-lived token by accident. OpenBao's own default of 32 days would do that. Both are capped by the mount's maximum. A role is checked against the mode when written and again when used.
 
-**`creds` response.** `token`, `token_id`, `token_name`, `credential_type`, `expires_at`, `identity_id`, plus `stack` or `region` where they apply.
+**`creds` response.** `token`, `token_id`, `token_name`, `credential_type`, `expires_at`, `identity_id`, plus `stack` or `region` where they apply, and where to use the token: `url` for a service account token; for an access policy token on exactly one stack, `stack_id` and the address and user name of its telemetry services. In `cloud` mode these come from the Cloud API at each request. If the parent may not see the stack (403, or a stack that is unknown), they are left out. Any other failure fails the request, so that a template never writes half a configuration by accident.
+
+A request can give `ttl`, up to the role's `max_ttl`. It then replaces both `ttl` and `max_ttl` of the role, so the expiry in Grafana follows it and the lease cannot be renewed past it.
 
 Requests with unknown fields get HTTP 400, as in the siblings.
 
@@ -287,7 +290,8 @@ Every write to the Cloud API sends a random `x-request-id`. Every access policy 
 | List account tokens | GET SA`/{id}/tokens` (not paged, includes expired) | `[].id`, `.name` |
 | Create account token | POST SA`/{id}/tokens` `{name, secondsToLive}` (0 is no expiry) | `id`, `key` |
 | Delete account token | DELETE SA`/{id}/tokens/{tokenId}` | |
-| Find stack | GET `{url}/instances/{stack}` | `url`, which must be https |
+| Find stack | GET `{url}/instances/{stack}` (slug or ID; an unknown one gives 409) | `id`; `url`, which must be https for a helper; `hmInstanceProm`, `hlInstance`, `htInstance`, `hpInstance` and `agentManagementInstance`, each with `Id` and `Url` |
+| Find stack connections | GET `{url}/instances/{id}/connections` | `otlpHttpUrl` |
 | Find RBAC roles | GET `{address}/api/access-control/roles?delegatable=true` | `[].uid`, `.name`, exact match. 404 means none |
 | Find team | GET `{address}/api/teams/search?name={name}` | `teams[].id`, `.name`, exact match |
 | Set RBAC roles | PUT `{address}/api/access-control/users/{accountId}/roles` `{roleUids}` | |
@@ -316,7 +320,7 @@ The lease's internal data holds `cleanup_key`, `ttl_seconds` and `max_ttl_second
 ### Contract 3: rules and errors
 
 *   Role names match OpenBao's `GenericNameRegex`. Stacks match `^[a-z0-9][a-z0-9-]*$`. The random part of a name is 12 lower-case base-32 characters.
-*   `basic_role` is exactly None, Viewer, Editor or Admin. `rbac_roles` (at most 20) and `teams` (at most 10) need it. `scopes` and `allowed_subnets` are comma-separated or lists. `realms` is a JSON list, or a string holding one, of `{type, identifier, labelPolicies:[{selector}]}`; `type` is `org` or `stack`, `identifier` is digits. Creating a policy needs at least one scope and one realm.
+*   `basic_role` is exactly None, Viewer, Editor or Admin. `rbac_roles` (at most 20) and `teams` (at most 10) need it. `scopes` and `allowed_subnets` are comma-separated or lists. `realms` is a JSON list, or a string holding one, of `{type, identifier, labelPolicies:[{selector}]}`; `type` is `org` or `stack`, `identifier` is digits or, for a stack, its slug. The role keeps the slug, and each request looks up the ID, like every other name. Creating a policy needs at least one scope and one realm.
 *   A `ttl` above `max_ttl` is refused if both are given. If only `max_ttl` is given, `ttl` is the smaller of it and one hour.
 *   Escape warnings: scopes `accesspolicies:write` or `stack-service-accounts:write`; basic role `Admin`.
 *   A role without a region in itself or in the config is refused when written and when used.

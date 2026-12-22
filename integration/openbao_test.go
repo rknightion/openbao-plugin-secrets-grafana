@@ -358,6 +358,19 @@ func TestPlugin(t *testing.T) {
 		}
 	})
 
+	t.Run("shorter ttl", func(t *testing.T) {
+		lease, err := bao.Logical().ReadWithData("grafana/creds/ci", map[string][]string{"ttl": {"5m"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if lease.LeaseDuration != 300 || lease.Data["url"] != g.url || !g.works(lease.Data["token"].(string)) {
+			t.Errorf("lease of %d seconds, url %v", lease.LeaseDuration, lease.Data["url"])
+		}
+
+		revoke(lease)
+	})
+
 	t.Run("team", func(t *testing.T) {
 		var team struct {
 			ID int `json:"teamId"`
