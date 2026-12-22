@@ -10,8 +10,7 @@ description: The design of scheduled rotation of the parent credential in openba
 
 ## Overview
 
-This plugin is a secrets engine for OpenBao that issues short-lived Grafana credentials. Each mount (one enabled copy of the engine) holds one long-lived Grafana credential of its own, the parent, to create the others with. Today an operator replaces it with `config/rotate-root`. This design lets the engine do it on a schedule. It extends section 6 of the [engine design](grafana-secrets-engine.md) and replaces three of its rules: that nothing rotates on a schedule, that a new parent never has an expiry, and that a rotation is refused while an old token waits to be deleted. When approved, this document goes next to that one, in `docs/designs/`.
-
+This plugin is a secrets engine for OpenBao that issues short-lived Grafana credentials. Each mount (one enabled copy of the engine) holds one long-lived Grafana credential of its own, the parent, to create the others with. Today an operator replaces it with `config/rotate-root`. This design lets the engine do it on a schedule. It extends section 6 of the [engine design](grafana-secrets-engine.md) and replaces three of its rules: that nothing rotates on a schedule, that a new parent never has an expiry, and that a rotation is refused while an old token waits to be deleted.
 ## Terms
 
 *   **Parent**: the Grafana token in `config` that the engine uses for every call. It belongs to a service account (`grafana` mode) or an access policy (`cloud` mode), named by `parent_identity`. The token's own name is `parent_token_name`.

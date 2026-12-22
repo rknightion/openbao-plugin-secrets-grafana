@@ -28,6 +28,12 @@ path "grafana/config/rotate-root" {
 path "grafana/role/*" {
   capabilities = ["read", "update", "delete", "list"]
 }
+path "grafana/cleanup" {
+  capabilities = ["list"]
+}
+path "grafana/cleanup/retry" {
+  capabilities = ["update"]
+}
 ```
 
 ## Credentials that can outlive their lease
@@ -56,10 +62,10 @@ bao write sys/quotas/rate-limit/grafana-creds path='grafana/creds/*' rate=150 in
 
 ## What the engine cannot clean up
 
-Before it creates anything, the engine records what it is about to create, and keeps the record until that is confirmed gone. If a deletion fails, it tries again about every minute, for 30 days. These cases can still leave something:
+Before it creates anything, the engine records what it is about to create, and keeps the record until that is confirmed gone. If a deletion fails, it tries again about every minute, until 30 days after the token has expired. You can [see what is waiting](operations.md#credentials-that-could-not-be-deleted). These cases can still leave something:
 
 - The mount is disabled by force, or while Grafana cannot be reached.
-- The parent stays broken for 30 days.
+- The parent stays broken until 30 days after the token has expired.
 - The parent is replaced by one from another organisation, or by one that can see less. The engine finds nothing and takes that as deleted. Use a new mount for another organisation, and revoke open leases before you reduce the parent's rights.
 
 The token still expires. What can remain is a service account or access policy with no working token, or an expired token. To find them, search Grafana for names that start with `obao-`.

@@ -87,6 +87,32 @@ Read. Issues a credential under a renewable lease.
 | 429 | Grafana's rate limit. The message says how long to wait, if Grafana does |
 | 502 | Grafana refused or failed. The message holds its status and reason |
 
+## `grafana/cleanup`
+
+List. Shows the credentials that should be gone from Grafana and are not, oldest first and at most 1000. Use `bao list -detailed grafana/cleanup` for the details:
+
+| Field | Meaning |
+| --- | --- |
+| `credential_type`, `url`, `stack`, `region` | Where it is |
+| `overdue_since` | When it should have been deleted |
+| `token_expires_at` | When Grafana stops accepting the token. If this is missing, assume that the token still works |
+| `gives_up_at` | When the engine stops trying |
+| `attempts`, `last_attempt`, `last_error` | What this OpenBao node has tried since it started |
+| `skipped_because` | Why the last run did not try it |
+
+## `grafana/cleanup/retry`
+
+Write, with no fields. Tries them all now, for at most 45 seconds.
+
+| Field | Meaning |
+| --- | --- |
+| `cleaned`, `remaining`, `skipped` | How many were finished, how many are left, and how many of those were not tried |
+| `errors` | Up to ten different errors, each under one name that had it |
+| `gave_up` | What the engine stopped tracking in this run. Look for it in Grafana by hand |
+| `retiring_token_name` | The old parent token, if it is still there |
+
+HTTP 409 means that a run is already going on.
+
 ## `grafana/info` and `grafana/metrics`
 
 Read, without an OpenBao token. `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. For `metrics`, see [Metrics](../operations.md#metrics).
