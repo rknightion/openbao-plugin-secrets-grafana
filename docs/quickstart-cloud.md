@@ -14,6 +14,7 @@ In the Grafana Cloud portal, go to **Security > Access Policies** and create an 
 | --- | --- |
 | Access policy tokens | `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete` |
 | Service account tokens | `stack-service-accounts:write` |
+| Service account tokens for roles with `teams` or `rbac_roles` | `stack-service-accounts:write`, `stacks:read` |
 
 Pick the smallest realm that works. A parent whose realm is one stack cannot create a policy for the whole organisation. A parent whose realm is the organisation can create any policy in it, **including one with scopes that the parent does not have**.
 
@@ -66,6 +67,17 @@ bao read grafana/creds/dashboards
 ```
 
 `stack` is the stack's slug: `example` for `example.grafana.net`. Use `service_account=<name>` in place of `basic_role` for a service account you already have.
+
+For anything finer than a basic role, name teams and RBAC roles that exist on the stack:
+
+```sh
+bao write grafana/role/dashboards stack=example basic_role=None teams=ci-dashboards ttl=15m
+bao write grafana/role/reports stack=example basic_role=None rbac_roles=fixed:reports:reader ttl=15m
+```
+
+A role with `teams` takes about six seconds longer to issue, because Grafana applies a new team membership with a delay.
+
+For these roles, OpenBao must be able to reach the stack's own address. The engine makes an Admin service account there for each request, assigns the teams and RBAC roles with it, and deletes it, normally within a few seconds. Its name starts with `obao_helper-`, in case you have an alert on new Admin accounts.
 
 ## Replace a long-lived token
 

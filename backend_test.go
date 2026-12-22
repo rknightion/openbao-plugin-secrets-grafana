@@ -54,6 +54,7 @@ func newMount(t *testing.T) *mount {
 	m.b.now = func() time.Time { return m.clock }
 	m.fake.now = m.b.now
 	m.b.retryWait = time.Millisecond
+	m.b.teamWait = 5 * time.Millisecond
 
 	err := m.b.Setup(t.Context(), &logical.BackendConfig{
 		Logger:      hclog.New(&hclog.LoggerOptions{Output: m.logs, Level: hclog.Trace}),

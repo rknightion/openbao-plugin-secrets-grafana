@@ -1,6 +1,8 @@
 package grafanasecrets
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +17,12 @@ func TestRoleRefuses(t *testing.T) {
 		data  map[string]any
 		want  string
 	}{
+		"rbac_roles, attached":  {false, map[string]any{"service_account": "a", "rbac_roles": "x"}, "need basic_role"},
+		"teams, attached":       {false, map[string]any{"service_account": "a", "teams": "x"}, "need basic_role"},
+		"teams on a policy":     {true, map[string]any{"credential_type": policy, "access_policy": "a", "teams": "x"}, "only for credential_type=service_account_token"},
+		"rbac_roles on policy":  {true, map[string]any{"credential_type": policy, "access_policy": "a", "rbac_roles": "x"}, "only for credential_type=service_account_token"},
+		"21 rbac_roles":         {false, map[string]any{"basic_role": "None", "rbac_roles": numberedNames(21)}, "at most 20"},
+		"11 teams":              {false, map[string]any{"basic_role": "None", "teams": numberedNames(11)}, "at most 10"},
 		"nothing":               {false, map[string]any{}, "exactly one of"},
 		"both account fields":   {false, map[string]any{"service_account": "a", "basic_role": "Viewer"}, "exactly one of"},
 		"unknown basic role":    {false, map[string]any{"basic_role": "viewer"}, "None, Viewer"},
@@ -100,5 +108,25 @@ func TestRoleWriteReplacesAndLists(t *testing.T) {
 
 	if got := m.do(logical.ReadOperation, "role/r", nil); got != nil {
 		t.Errorf("deleted role: %v", got)
+	}
+}
+
+func numberedNames(n int) []any {
+	names := make([]any, 0, n)
+	for i := range n {
+		names = append(names, "name-"+strconv.Itoa(i))
+	}
+
+	return names
+}
+
+func TestRoleKeepsRBACRolesAndTeams(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/most", map[string]any{"basic_role": "None", "rbac_roles": numberedNames(20), "teams": numberedNames(10)})
+	m.write("role/r", map[string]any{"basic_role": "None", "rbac_roles": "b,a,b", "teams": []any{"Dev, Ops", "Dev, Ops"}})
+
+	got := m.do(logical.ReadOperation, "role/r", nil).Data
+	if fmt.Sprintf("%q %q", got["rbac_roles"], got["teams"]) != `["b" "a"] ["Dev, Ops"]` {
+		t.Errorf("rbac_roles %q, teams %q", got["rbac_roles"], got["teams"])
 	}
 }

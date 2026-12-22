@@ -358,6 +358,58 @@ func TestPlugin(t *testing.T) {
 		}
 	})
 
+	t.Run("team", func(t *testing.T) {
+		var team struct {
+			ID int `json:"teamId"`
+		}
+
+		if status := g.call("", "POST", "/api/teams", map[string]any{"name": "ci-dashboards"}, &team); status != http.StatusOK {
+			t.Fatalf("creating a team: HTTP %d", status)
+		}
+
+		folders := []string{"allowed", "other"}
+		for _, folder := range folders {
+			g.call("", "POST", "/api/folders", map[string]any{"uid": folder, "title": folder}, nil)
+			// Only the team below, without the default for Viewers and Editors.
+			g.call("", "POST", "/api/folders/"+folder+"/permissions", map[string]any{"items": []any{}}, nil)
+		}
+
+		g.call("", "POST", "/api/folders/allowed/permissions", map[string]any{"items": []any{map[string]any{"teamId": team.ID, "permission": 2}}}, nil)
+
+		write("role/team", map[string]any{"basic_role": "None", "teams": "ci-dashboards", "ttl": "15m"})
+
+		lease := issue("team")
+		token := lease.Data["token"].(string)
+
+		// The very first calls must work.
+		edit := func(folder string) int {
+			return g.call(token, "POST", "/api/dashboards/db", map[string]any{"dashboard": map[string]any{"title": "x"}, "folderUid": folder}, nil)
+		}
+		if status := edit("allowed"); status != http.StatusOK {
+			t.Errorf("the team's folder: HTTP %d", status)
+		}
+
+		if status := edit("other"); status != http.StatusForbidden {
+			t.Errorf("another folder: HTTP %d", status)
+		}
+
+		revoke(lease)
+
+		// The admin who created the team stays in it.
+		var members []struct {
+			Login string `json:"login"`
+		}
+		if g.call("", "GET", fmt.Sprintf("/api/teams/%d/members", team.ID), nil, &members); len(members) != 1 || members[0].Login != "admin" {
+			t.Errorf("members left: %v", members)
+		}
+
+		write("role/rbac", map[string]any{"basic_role": "None", "rbac_roles": "fixed:reports:reader"})
+
+		if _, err := bao.Logical().Read("grafana/creds/rbac"); err == nil || !strings.Contains(err.Error(), "no RBAC roles") {
+			t.Errorf("got %v, want an error that says there are no RBAC roles", err)
+		}
+	})
+
 	t.Run("periodic cleanup", func(t *testing.T) {
 		lease := issue("dashboards")
 		name := lease.Data["token_name"].(string)

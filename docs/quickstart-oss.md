@@ -54,6 +54,14 @@ bao read grafana/creds/dashboards
 
 `basic_role` is `None`, `Viewer`, `Editor` or `Admin`.
 
+For anything finer, make a team in Grafana, give it access to the folders it needs, and name it in the role:
+
+```sh
+bao write grafana/role/dashboards basic_role=None teams=ci-dashboards ttl=15m
+```
+
+Issuing then takes about six seconds longer, because Grafana applies a new team membership with a delay. With Grafana Enterprise or Cloud, a role can also name existing RBAC roles: `rbac_roles=fixed:reports:reader`. The engine only assigns teams and RBAC roles. It never creates or changes them.
+
 ## 5. End a lease
 
 ```sh

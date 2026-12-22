@@ -85,7 +85,7 @@ The periodic task runs the same function as `config/rotate-root`, under the same
 One thing differs: when the old token is deleted.
 
 *   **`config/rotate-root`** deletes it before it returns. That matters after a leak. If the deletion fails, the command succeeds with a warning that the old token still works, as now, and the periodic task tries again. A credential request that read the config just before can fail with 401.
-*   **A scheduled rotation** leaves it as the retiring token for at least two minutes; the periodic task deletes it at its next run after that. A credential request takes at most 90 seconds (the existing limits `issueTimeout`, 60 seconds, and `undoTimeout`, 30 more after a failure), so by then none uses it.
+*   **A scheduled rotation** leaves it as the retiring token for at least two minutes; the periodic task deletes it at its next run after that. A credential request takes at most two minutes (the existing limits `issueTimeout`, 60 seconds, and after a failure `undoTimeout`, 30 more for each of the lease's account and a [helper account](existing-roles-and-teams.md#cloud-mode-a-helper-account)), so by then none uses it.
 
 `config/rotate-root` no longer refuses to run while there is a retiring token. It deletes that one first, without waiting for the two minutes, and stops with an error if it cannot.
 

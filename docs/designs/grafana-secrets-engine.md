@@ -46,7 +46,7 @@ It is the third of a family with [openbao-plugin-secrets-github](https://github.
 ## Non-Goals
 
 *   **No limit on what a role may grant.** Anyone who can write roles can use all the parent's authority. OpenBao ACLs on `role/*` are the control. The ceiling is what the parent can reach: its Grafana organisation in `grafana` mode, its realm in `cloud` mode.
-*   **No assignment of fixed or custom RBAC roles, teams or folder permissions.** Give these to a service account yourself and point a role at it.
+*   **No folder permissions, and no new RBAC roles or teams.** A role can assign RBAC roles and teams that [exist already](existing-roles-and-teams.md).
 *   **No legacy Grafana API keys**, no HashiCorp Vault support, no management of stacks or dashboards.
 *   **No pool of parents to get past the Cloud rate limit.**
 *   **No username and password parents.** A service account token belongs to one organisation, so a Grafana with several organisations uses one mount for each.
@@ -89,7 +89,7 @@ It is the third of a family with [openbao-plugin-secrets-github](https://github.
 | `grafana` (default) | Service account token | Service account tokens in that token's organisation | OSS, Enterprise, or one Cloud stack without an organisation-level credential |
 | `cloud` | Access policy token | Access policy tokens, and service account tokens on any stack the parent covers | Grafana Cloud organisations |
 
-In `cloud` mode, service account calls go to the Cloud API, which passes them on to the stack's Grafana. The parent never needs a credential for the stack itself.
+In `cloud` mode, service account calls go to the Cloud API, which passes them on to the stack's Grafana. The operator never needs to store a credential for the stack itself. A role with `rbac_roles` or `teams` makes a short-lived one for each request, because the Cloud API does not pass those calls on.
 
 A user of `grafana` mode needs no Cloud settings: fields that belong to the other mode are refused with a message that names the mode. A mount talks to one Grafana organisation or one Cloud organisation. Use more mounts for more. The mode is fixed once `config` exists; to change it, or to move to another organisation, use another mount.
 
@@ -105,9 +105,9 @@ flowchart LR
 
 | Mode and use | Parent |
 | --- | --- |
-| `grafana` | A service account with the Admin basic role. Where the edition has RBAC: the permissions to read, create, write and delete service accounts |
+| `grafana` | A service account with the Admin basic role. Where the edition has RBAC: the permissions to read, create, write and delete service accounts, and those [for RBAC roles and teams](existing-roles-and-teams.md#who-may-grant-what) |
 | `cloud`, access policy tokens | `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete` |
-| `cloud`, service account tokens | `stack-service-accounts:write` |
+| `cloud`, service account tokens | `stack-service-accounts:write`, and `stacks:read` for roles with `rbac_roles` or `teams` |
 | Rotation in `grafana` mode | Nothing more |
 | Rotation in `cloud` mode | The three `accesspolicies` scopes, and `region` in the config |
 
@@ -117,7 +117,7 @@ Each role picks one of two ways to get an identity, and the choice means the sam
 
 | | Attach to an existing identity | Create an identity for each lease |
 | --- | --- | --- |
-| Service account token | `service_account` (its name) | `basic_role` (None, Viewer, Editor, Admin) |
+| Service account token | `service_account` (its name) | `basic_role` (None, Viewer, Editor, Admin), optional `rbac_roles` and `teams` |
 | Access policy token | `access_policy` (its name) | `scopes`, `realms`, optional `allowed_subnets` |
 | Created upstream per lease | token | identity and token |
 | Deleted when the lease ends | token | identity (removes its token) |
@@ -159,7 +159,7 @@ Before it creates anything, the engine stores a **cleanup record**. The record s
 1.  Read config and role. Work out `ttl` and `max_ttl`, capped by the mount's maximum.
 2.  Build a unique name, `obao-<role>-<random>`, using only `a-z`, `0-9`, `-` and `_`, which is what access policies allow. The role part is lower-cased, other characters become `-`, and it is cut to 64 characters.
 3.  For an attach role, look up the identity by name. Refuse if it is disabled, because Grafana would still make a token but not accept it. Then store the cleanup record, with T five minutes after the token's Grafana expiry. On a standby this write fails before anything exists in Grafana, and OpenBao forwards the request to the active node. The path also sets the SDK's `ForwardPerformanceStandby`, as the siblings do, so that a standby normally does not run it at all.
-4.  Create the identity if the role says so, with the name from step 2. Then create the token, with the same name and a Grafana expiry of now + `max_ttl` + one minute.
+4.  Create the identity if the role says so, with the name from step 2. Assign its [RBAC roles and teams](existing-roles-and-teams.md#issuing), if any. Then create the token, with the same name and a Grafana expiry of now + `max_ttl` + one minute.
 5.  Return the token under a lease that holds the record's key and the two TTLs.
 
 If step 4 fails, the engine runs the cleanup at once. If Grafana clearly refused the create (a 4xx), a successful cleanup also deletes the record. If the outcome is unknown (a timeout, a lost connection, a 5xx), the record stays until T whatever the cleanup found, because Grafana may still finish the create. If the cleanup itself fails, it is queued for the next minute, as in section 5.
@@ -202,10 +202,10 @@ The new token has no expiry, even if the old one had, unless the operator sets `
 
 ### 7. HTTP client
 
-One small client on `net/http`, in this repository. The Cloud API and the instance offer the same service account paths and JSON, so the same functions serve both with a different base URL; access policies add six calls. The client:
+One small client on `net/http`, in this repository. The Cloud API and the instance offer the same service account paths and JSON, so the same functions serve both with a different base URL; access policies add six calls, and RBAC roles and teams five. The client:
 
 *   accepts any 2xx, since the two routes return different success codes;
-*   follows no redirects, so a parent credential is never sent elsewhere, and reports the target instead;
+*   follows no redirects, so a parent credential is never sent elsewhere, and reports the target instead. The token of a helper account goes to the https address that the Cloud API gives for the stack;
 *   gives each request ten seconds and does not retry. The caller can repeat a failed issue, and OpenBao and the periodic task repeat a failed delete;
 *   makes one exception: a 400 for a token on a service account created a moment earlier is retried for up to three seconds, for a race that the [Terraform provider](https://github.com/grafana/terraform-provider-grafana) handles the same way;
 *   does not wait on a 429. It returns an error with the `Retry-After` value;
@@ -256,7 +256,7 @@ Grafana publishes [grafana-com-public-clients](https://github.com/grafana/grafan
 | Risk | Mitigation or decision |
 | --- | --- |
 | **Role writers hold the parent's authority.** Tests against a live organisation on 2026-12-22 showed that a parent with only `accesspolicies` scopes can create policies with scopes it does not hold | Accepted. The docs give ACL examples and the smallest parent for each use. They recommend a stack realm, which was shown to hold: a stack-realm parent was refused an organisation-realm policy |
-| **A credential can escape its lease.** One with `accesspolicies:write`, or a service account that can manage service accounts (such as Admin), can create credentials that OpenBao does not know about | Writing a role with such `scopes` or `basic_role` returns a warning. Attached identities are not checked. The docs say so |
+| **A credential can escape its lease.** One with `accesspolicies:write`, or a service account that can manage service accounts (such as Admin), can create credentials that OpenBao does not know about | Writing a role with such `scopes` or `basic_role` returns a warning. Attached identities, RBAC roles and teams are not checked. The docs say so |
 | **The parent is long-lived** | Each mount stores one parent, seal-wrapped, never returned, and it can be rotated |
 | **The Cloud rate limit.** Issuing and deleting share 600 access policy writes an hour, so a caller in a loop can delay revocation | Attached policies need one write fewer. Delayed revocations are retried every minute. The docs show an OpenBao rate limit quota on `creds/`. No share is reserved for deletes |
 | **Leftovers when the mount goes away**: it is disabled by force or while Grafana is unreachable, or the parent stays broken for 30 days | The token expires. An expired token on an attached identity, or an identity with no working token, can remain. The docs show how to find both by the `obao-` prefix |
@@ -269,7 +269,6 @@ New repository, first release `v0.1.0` through release-please. The API may chang
 
 ## Future Improvements
 
-*   Assigning RBAC roles to created service accounts where the edition supports it.
 *   A mount-level list of scopes and basic roles that roles may grant.
 
 ## Detailed Implementation Plan
@@ -278,7 +277,7 @@ Module `github.com/rknightion/openbao-plugin-secrets-grafana`, root package `gra
 
 ### Contract 1: upstream calls (`client.go`)
 
-Every write to the Cloud API sends a random `x-request-id`. Every access policy call sends `region`. SA is `{url}/api/serviceaccounts` in `grafana` mode and `{url}/instances/{stack}/api/serviceaccounts` in `cloud` mode.
+Every write to the Cloud API sends a random `x-request-id`. Every access policy call sends `region`. SA is `{url}/api/serviceaccounts` in `grafana` mode and `{url}/instances/{stack}/api/serviceaccounts` in `cloud` mode. `{address}` is `{url}` in `grafana` mode, and in `cloud` mode the address that "Find stack" returns.
 
 | Operation | Request | Used from the response |
 | --- | --- | --- |
@@ -288,6 +287,11 @@ Every write to the Cloud API sends a random `x-request-id`. Every access policy 
 | List account tokens | GET SA`/{id}/tokens` (not paged, includes expired) | `[].id`, `.name` |
 | Create account token | POST SA`/{id}/tokens` `{name, secondsToLive}` (0 is no expiry) | `id`, `key` |
 | Delete account token | DELETE SA`/{id}/tokens/{tokenId}` | |
+| Find stack | GET `{url}/instances/{stack}` | `url`, which must be https |
+| Find RBAC roles | GET `{address}/api/access-control/roles?delegatable=true` | `[].uid`, `.name`, exact match. 404 means none |
+| Find team | GET `{address}/api/teams/search?name={name}` | `teams[].id`, `.name`, exact match |
+| Set RBAC roles | PUT `{address}/api/access-control/users/{accountId}/roles` `{roleUids}` | |
+| Join team | POST `{address}/api/teams/{id}/members` `{userId}` | |
 | Find policy | GET `{url}/v1/accesspolicies?name={name}&pageSize=500` | `items[].id`, `.name`, exact match |
 | Create policy | POST `{url}/v1/accesspolicies` `{name, displayName, scopes, realms, conditions.allowedSubnets}` | `id` |
 | Delete policy | DELETE `{url}/v1/accesspolicies/{id}` | |
@@ -312,7 +316,7 @@ The lease's internal data holds `cleanup_key`, `ttl_seconds` and `max_ttl_second
 ### Contract 3: rules and errors
 
 *   Role names match OpenBao's `GenericNameRegex`. Stacks match `^[a-z0-9][a-z0-9-]*$`. The random part of a name is 12 lower-case base-32 characters.
-*   `basic_role` is exactly None, Viewer, Editor or Admin. `scopes` and `allowed_subnets` are comma-separated or lists. `realms` is a JSON list, or a string holding one, of `{type, identifier, labelPolicies:[{selector}]}`; `type` is `org` or `stack`, `identifier` is digits. Creating a policy needs at least one scope and one realm.
+*   `basic_role` is exactly None, Viewer, Editor or Admin. `rbac_roles` (at most 20) and `teams` (at most 10) need it. `scopes` and `allowed_subnets` are comma-separated or lists. `realms` is a JSON list, or a string holding one, of `{type, identifier, labelPolicies:[{selector}]}`; `type` is `org` or `stack`, `identifier` is digits. Creating a policy needs at least one scope and one realm.
 *   A `ttl` above `max_ttl` is refused if both are given. If only `max_ttl` is given, `ttl` is the smaller of it and one hour.
 *   Escape warnings: scopes `accesspolicies:write` or `stack-service-accounts:write`; basic role `Admin`.
 *   A role without a region in itself or in the config is refused when written and when used.

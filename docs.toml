@@ -48,6 +48,7 @@ Design = [
     { "The Engine" = "designs/grafana-secrets-engine.md" },
     { "Scheduled Rotation" = "designs/scheduled-rotation.md" },
     { "Waiting Cleanups" = "designs/waiting-cleanups.md" },
+    { "Existing Roles and Teams" = "designs/existing-roles-and-teams.md" },
 ]
 
 [assets]

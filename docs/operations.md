@@ -116,6 +116,7 @@ It stops trying 30 days after the token has expired, and logs the name.
 | `the response is not the expected JSON` | `url` points at something other than Grafana, often a login page in front of it |
 | A TLS error about protocol versions | Grafana, or the proxy before it, cannot use TLS 1.3. Upgrade it, or set `tls_min_version=1.2` |
 | `HTTP 400` that mentions token lifetimes | Lower the role's `max_ttl` to what Grafana allows. For rotation, see [Where Grafana limits token lifetimes](#where-grafana-limits-token-lifetimes) |
+| `HTTP 403` on a credential's first call, from a role with `teams` | Grafana took longer than six seconds to apply the team. Try again after a few seconds, or use an existing service account, which has no such delay |
 | `is disabled in Grafana` | Somebody disabled the role's service account, or made its access policy inactive. Enable it in Grafana. The engine never does that itself |
 
 ### Leases that OpenBao gave up on

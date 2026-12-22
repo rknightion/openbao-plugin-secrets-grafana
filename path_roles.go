@@ -26,7 +26,7 @@ const (
 var (
 	basicRoles       = []string{"None", "Viewer", "Editor", "Admin"}
 	escapeScopes     = []string{"accesspolicies:write", "stack-service-accounts:write"}
-	accountFields    = []string{"service_account", "basic_role", "stack"}
+	accountFields    = []string{"service_account", "basic_role", "rbac_roles", "teams", "stack"}
 	policyFields     = []string{"access_policy", "scopes", "realms", "allowed_subnets", "region"}
 	digitsOnly       = regexp.MustCompile(`^[0-9]+$`)
 	realmTypes       = []string{"org", "stack"}
@@ -47,6 +47,8 @@ type role struct {
 	Type           string   `json:"credential_type"`
 	ServiceAccount string   `json:"service_account,omitempty"`
 	BasicRole      string   `json:"basic_role,omitempty"`
+	RBACRoles      []string `json:"rbac_roles,omitempty"`
+	Teams          []string `json:"teams,omitempty"`
 	Stack          string   `json:"stack,omitempty"`
 	AccessPolicy   string   `json:"access_policy,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
@@ -121,6 +123,14 @@ func (b *backend) pathRole() *framework.Path {
 				Type:          framework.TypeString,
 				AllowedValues: []any{"None", "Viewer", "Editor", "Admin"},
 				Description:   "Create a service account with this basic role for each lease.",
+			},
+			"rbac_roles": {
+				Type:        framework.TypeCommaStringSlice,
+				Description: "Names of existing RBAC roles to give the created service account, such as fixed:reports:reader. Needs Grafana Enterprise or Cloud.",
+			},
+			"teams": {
+				Type:        framework.TypeCommaStringSlice,
+				Description: "Names of existing teams that the created service account joins.",
 			},
 			"stack": {
 				Type:        framework.TypeString,
@@ -212,6 +222,14 @@ func (b *backend) roleRead(ctx context.Context, req *logical.Request, d *framewo
 		}
 	}
 
+	if len(r.RBACRoles) > 0 {
+		data["rbac_roles"] = r.RBACRoles
+	}
+
+	if len(r.Teams) > 0 {
+		data["teams"] = r.Teams
+	}
+
 	if len(r.Scopes) > 0 {
 		data["scopes"] = r.Scopes
 		data["realms"] = r.realmData()
@@ -291,6 +309,8 @@ func parseRole(d *framework.FieldData) (*role, error) {
 		Type:           d.Get("credential_type").(string),
 		ServiceAccount: d.Get("service_account").(string),
 		BasicRole:      d.Get("basic_role").(string),
+		RBACRoles:      unique(d.Get("rbac_roles").([]string)),
+		Teams:          unique(d.Get("teams").([]string)),
 		Stack:          d.Get("stack").(string),
 		AccessPolicy:   d.Get("access_policy").(string),
 		Scopes:         d.Get("scopes").([]string),
@@ -339,9 +359,28 @@ func (r *role) checkAccount() error {
 		return badRequest("basic_role must be one of %s", strings.Join(basicRoles, ", "))
 	case r.Stack != "" && !slugPattern.MatchString(r.Stack):
 		return badRequest("stack must be the stack's slug, such as example")
+	case r.BasicRole == "" && len(r.RBACRoles)+len(r.Teams) > 0:
+		return badRequest("rbac_roles and teams need basic_role: the engine never changes an existing service account")
+	case len(r.RBACRoles) > maxRBACRoles:
+		return badRequest("rbac_roles: at most %d", maxRBACRoles)
+	case len(r.Teams) > maxTeams:
+		return badRequest("teams: at most %d", maxTeams)
 	}
 
 	return nil
+}
+
+// unique drops repeated names and keeps the order.
+func unique(names []string) []string {
+	var kept []string
+
+	for _, name := range names {
+		if !slices.Contains(kept, name) {
+			kept = append(kept, name)
+		}
+	}
+
+	return kept
 }
 
 func (r *role) checkPolicy() error {

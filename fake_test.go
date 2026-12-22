@@ -27,11 +27,24 @@ type fakeIdentity struct {
 	Disabled bool
 }
 
+type fakeTeam struct {
+	Name    string
+	Members []string
+}
+
 // fakeGrafana serves the service account API of an instance, the same API
 // through the Cloud API's /instances/{stack} prefix, and the access policy API.
 // Places are "" for the instance, a stack slug, or "region/<slug>".
 type fakeGrafana struct {
 	*httptest.Server
+
+	// stack is the own address of the stack "example". Only there, and on the
+	// instance, are teams and RBAC roles.
+	stack    *httptest.Server
+	stackURL string
+	teams    []*fakeTeam
+	// rbac maps names of RBAC roles to accounts. nil is a Grafana without them.
+	rbac map[string][]string
 
 	mu     sync.Mutex
 	now    func() time.Time
@@ -67,8 +80,12 @@ func newFake(t *testing.T) *fakeGrafana {
 		late:     map[string]bool{},
 		pageSize: 100,
 	}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.serve(w, r, false) }))
 	t.Cleanup(f.Close)
+
+	f.stack = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.serve(w, r, true) }))
+	t.Cleanup(f.stack.Close)
+	f.stackURL = f.stack.URL + "/"
 
 	return f
 }
@@ -162,6 +179,20 @@ func parseCall(r *http.Request) (fakeCall, bool) {
 	path := r.URL.Path
 	call := fakeCall{kind: "identity"}
 
+	if rest, ok := strings.CutPrefix(path, "/api/teams/"); ok {
+		call.kind = "team"
+		call.id = strings.TrimSuffix(strings.TrimSuffix(rest, "search"), "/members")
+
+		return call, true
+	}
+
+	if rest, ok := strings.CutPrefix(path, "/api/access-control/"); ok {
+		call.kind = "rbac"
+		call.id = strings.TrimSuffix(strings.TrimPrefix(rest, "users/"), "/roles")
+
+		return call, true
+	}
+
 	if rest, ok := strings.CutPrefix(path, "/v1/"); ok {
 		kind, id, _ := strings.Cut(rest, "/")
 		call.cloud, call.policy, call.id = true, true, id
@@ -177,6 +208,13 @@ func parseCall(r *http.Request) (fakeCall, bool) {
 	if rest, ok := strings.CutPrefix(path, "/instances/"); ok {
 		call.cloud = true
 		call.place, path, _ = strings.Cut(rest, "/")
+
+		if path == "" {
+			call.kind = "stack"
+
+			return call, true
+		}
+
 		path = "/" + path
 	}
 
@@ -201,7 +239,7 @@ func parseCall(r *http.Request) (fakeCall, bool) {
 	return call, true
 }
 
-func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
+func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request, atStack bool) {
 	f.mu.Lock()
 	before := f.before
 	f.mu.Unlock()
@@ -220,10 +258,15 @@ func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if atStack {
+		call.place = "example"
+	}
+
 	operation := r.Method + " " + call.kind
 	f.calls = append(f.calls, operation+" "+call.place)
 
-	if !f.known(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !f.known(token) || atStack && token == parentValue {
 		complain(w, http.StatusUnauthorized, "invalid API key")
 
 		return
@@ -254,6 +297,21 @@ func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	switch call.kind {
+	case "stack":
+		f.describeStack(w, call)
+
+		return
+	case "team":
+		f.team(w, r, call)
+
+		return
+	case "rbac":
+		f.rbacRole(w, r, call)
+
+		return
+	}
+
 	switch r.Method {
 	case http.MethodGet:
 		f.list(w, r, call)
@@ -262,6 +320,78 @@ func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		f.remove(w, call)
 	}
+}
+
+func (f *fakeGrafana) describeStack(w http.ResponseWriter, call fakeCall) {
+	if call.place != "example" {
+		complain(w, http.StatusConflict, "Value must be id or slug")
+
+		return
+	}
+
+	reply(w, http.StatusOK, map[string]any{"id": 123456, "url": f.stackURL})
+}
+
+func (f *fakeGrafana) team(w http.ResponseWriter, r *http.Request, call fakeCall) {
+	if r.Method == http.MethodGet {
+		found := []map[string]any{}
+
+		for i, team := range f.teams {
+			if strings.EqualFold(team.Name, r.URL.Query().Get("name")) {
+				found = append(found, map[string]any{"id": i + 1, "name": team.Name})
+			}
+		}
+
+		reply(w, http.StatusOK, map[string]any{"teams": found})
+
+		return
+	}
+
+	var body struct {
+		UserID int64 `json:"userId"`
+	}
+
+	id, _ := strconv.Atoi(call.id)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.UserID == 0 || id < 1 || id > len(f.teams) {
+		complain(w, http.StatusBadRequest, "bad request")
+
+		return
+	}
+
+	f.teams[id-1].Members = append(f.teams[id-1].Members, strconv.FormatInt(body.UserID, 10))
+	complain(w, http.StatusOK, "Member added to Team")
+}
+
+func (f *fakeGrafana) rbacRole(w http.ResponseWriter, r *http.Request, call fakeCall) {
+	if f.rbac == nil {
+		complain(w, http.StatusNotFound, "Not found")
+
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		found := []map[string]any{}
+		for name := range f.rbac {
+			found = append(found, map[string]any{"uid": "uid-" + name, "name": name})
+		}
+
+		reply(w, http.StatusOK, found)
+
+		return
+	}
+
+	var body struct {
+		RoleUIDs []string `json:"roleUids"`
+	}
+
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	for _, uid := range body.RoleUIDs {
+		name := strings.TrimPrefix(uid, "uid-")
+		f.rbac[name] = append(f.rbac[name], call.id)
+	}
+
+	complain(w, http.StatusOK, "roles have been updated")
 }
 
 func (f *fakeGrafana) identity(place, id string) *fakeIdentity {

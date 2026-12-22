@@ -105,6 +105,15 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 		rec.IdentityID = identity.ID
 	}
 
+	g, err := b.prepareGrants(ctx, s, cfg, c, r, t)
+	if err != nil {
+		return nil, err
+	}
+
+	if g != nil {
+		defer g.release()
+	}
+
 	mountMax := b.System().MaxLeaseTTL()
 	maxTTL := min(time.Duration(r.MaxTTL)*time.Second, mountMax)
 	ttl := min(time.Duration(r.TTL)*time.Second, maxTTL)
@@ -122,9 +131,13 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 		return nil, err
 	}
 
-	cred, err := b.create(ctx, c, r, rec, lifetime, now)
+	cred, err := b.create(ctx, c, r, rec, g, lifetime, now)
+	if err == nil {
+		err = g.settle(ctx, b.teamWait)
+	}
+
 	if err != nil {
-		b.undo(ctx, s, cfg, key, rec, err)
+		b.undo(ctx, s, cfg, key, rec, refused(err))
 
 		return nil, err
 	}
@@ -159,7 +172,7 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 	return resp, nil
 }
 
-func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRecord, lifetime time.Duration, now time.Time) (*issued, error) {
+func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRecord, g *grants, lifetime time.Duration, now time.Time) (*issued, error) {
 	cred := &issued{identityID: rec.IdentityID}
 
 	if cred.identityID == "" {
@@ -180,6 +193,15 @@ func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRe
 		}
 
 		cred.identityID = identity.ID
+	}
+
+	// Before the token, so that nobody gets one with only half of its rights.
+	if g != nil {
+		if err := g.assign(ctx, cred.identityID); err != nil {
+			return nil, err
+		}
+
+		g.release()
 	}
 
 	makeToken := func() (err error) {
@@ -207,14 +229,15 @@ func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRe
 	return cred, nil
 }
 
-// undo removes whatever a failed issue or rotation created. If it is not sure
-// that nothing is left, the record stays for the periodic task.
-func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key string, rec *cleanupRecord, cause error) {
+// undo removes whatever the record names, after a failure or when a helper has
+// done its work. If settled is false, Grafana may still finish a call that
+// creates it, so the record stays for the periodic task.
+func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key string, rec *cleanupRecord, settled bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 	defer cancel()
 
 	if cleanErr := b.cleanUp(ctx, cfg, rec); cleanErr != nil {
-		b.Logger().Warn("could not clean up after a failure; will try again", "name", rec.Name, "error", cleanErr)
+		b.Logger().Warn("could not clean up; will try again", "name", rec.Name, "error", cleanErr)
 
 		if err := b.queueNow(ctx, s, key, rec); err != nil {
 			b.Logger().Warn("could not queue the cleanup; it stays for later", "name", rec.Name, "error", err)
@@ -225,8 +248,7 @@ func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key 
 		return
 	}
 
-	if !refused(cause) {
-		// Grafana may still finish the call, so the periodic task looks again.
+	if !settled {
 		return
 	}
 
@@ -249,10 +271,12 @@ func newName(roleName string) string {
 		clean = clean[:64]
 	}
 
+	return "obao-" + clean + "-" + randomPart()
+}
+
+func randomPart() string {
 	random := make([]byte, 8)
 	_, _ = rand.Read(random) // never fails
 
-	suffix := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random))[:12]
-
-	return "obao-" + clean + "-" + suffix
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random))[:12]
 }
