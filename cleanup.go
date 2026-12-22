@@ -80,7 +80,7 @@ func (b *backend) queueNow(ctx context.Context, s logical.Storage, key string, r
 // cleanUp makes sure that what the record names does not exist. It returns nil
 // only if that is confirmed.
 func (b *backend) cleanUp(ctx context.Context, cfg *config, rec *cleanupRecord) error {
-	if rec.target == cfg.parentTarget() && rec.Name == cfg.ParentTokenName {
+	if cfg.tracksParent(rec) {
 		// A rotation that stopped just after it changed the config.
 		return nil
 	}
@@ -100,6 +100,23 @@ func (b *backend) cleanUp(ctx context.Context, cfg *config, rec *cleanupRecord) 
 	}
 
 	return c.deleteIdentity(ctx, rec.target, identity.ID)
+}
+
+// tracksParent reports whether the record names the parent, or a token that
+// retire will delete when its time comes.
+func (c *config) tracksParent(rec *cleanupRecord) bool {
+	t := c.parentTarget()
+	if rec.target == t && rec.Name == c.ParentTokenName {
+		return true
+	}
+
+	if c.Retiring == nil {
+		return false
+	}
+
+	t.Region = c.Retiring.Region
+
+	return rec.target == t && rec.Name == c.Retiring.TokenName
 }
 
 // deleteTokenByName removes a token from an existing identity.
