@@ -56,7 +56,7 @@ The list holds at most 1000 entries, oldest first. A warning says if there are m
 | --- | --- |
 | `credential_type`, `url`, `stack`, `region` | Where it is |
 | `overdue_since` | The earlier of the two due times of a record and its copy |
-| `token_expires_at` | When Grafana stops accepting the token. After this, only a leftover object remains. If absent, take it that the token still works: it has no expiry, or the record is from version 0.1 |
+| `token_expires_at` | When Grafana stops accepting the token. After this, only a leftover object remains. If absent, take it that the token still works: it has no expiry, or the record is from version 0.1.0 |
 | `gives_up_at` | When the engine drops the cleanup: 30 days after the latest of the two due times and `token_expires_at` |
 | `attempts`, `last_attempt`, `last_error` | Tries by this node, and the message of the last one, which is also in the log and never holds a credential |
 | `skipped_because` | Present if the last run did not try it: `config is missing`, `config points at another url`, `another cleanup for the same target failed: <error>`, or `the run ran out of time` |

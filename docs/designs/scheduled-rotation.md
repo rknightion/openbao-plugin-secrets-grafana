@@ -122,7 +122,7 @@ The metrics path needs no login, so it now shows these two times to anybody who 
 
 ## Detailed Implementation Plan
 
-This is built first of the three designs for version 0.2. Files are changed unless marked new. Each phase ends with the named command passing.
+This is built first of three designs that belong together. Files are changed unless marked new. Each phase ends with the named command passing.
 
 **Phase 1: expiry in the client.** `just check`
 
