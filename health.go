@@ -156,7 +156,7 @@ func (b *backend) probe(ctx context.Context, cfg *config) (string, error) {
 
 	switch {
 	case statusOf(err) == http.StatusForbidden && cfg.Mode == modeCloud:
-		return "the credential works but cannot read access policies; it can only issue service account tokens", nil
+		return "the credential works but cannot read access policies; it cannot issue access policy tokens, and whether it can issue service account tokens was not checked", nil
 	case statusOf(err) == http.StatusForbidden:
 		return "the credential works but cannot read service accounts, so it cannot issue tokens", nil
 	}
