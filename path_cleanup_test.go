@@ -220,3 +220,16 @@ func TestOneRunAtATime(t *testing.T) {
 
 	m.wantRecords(0)
 }
+
+func TestRetryReturnsErrReadOnlyAsItIs(t *testing.T) {
+	m, _ := rotatable(t, modeGrafana)
+	m.fake.status["DELETE token"] = http.StatusForbidden
+	m.write("config/rotate-root", nil)
+	clear(m.fake.status)
+
+	m.storage.refusePut = func(string) error { return logical.ErrReadOnly }
+
+	if _, err := m.try(logical.UpdateOperation, "cleanup/retry", nil); err == nil || err.Error() != logical.ErrReadOnly.Error() {
+		t.Errorf("got %v, want ErrReadOnly so that OpenBao forwards the request", err)
+	}
+}

@@ -331,7 +331,9 @@ func (b *backend) cleanAll(ctx context.Context, s logical.Storage) (*cleanupRun,
 	run := &cleanupRun{errors: map[string]string{}, failing: map[target]string{}}
 
 	if cfg != nil && cfg.Retiring != nil {
-		if err := b.finishRotation(limited, s, cfg); err != nil {
+		if err := b.finishRotation(limited, s, cfg); errors.Is(err, logical.ErrReadOnly) {
+			return nil, err
+		} else if err != nil {
 			b.Logger().Warn("could not delete the old parent token; will try again", "name", cfg.Retiring.TokenName, "error", err)
 			run.note(cfg.Retiring.TokenName, err.Error())
 		}
