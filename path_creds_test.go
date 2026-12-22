@@ -360,3 +360,43 @@ func TestNothingLeaksTheToken(t *testing.T) {
 		}
 	}
 }
+
+func TestShorterTTL(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "15m", "max_ttl": "1h"})
+
+	for asked, want := range map[string]time.Duration{"5m": 5 * time.Minute, "1800": 30 * time.Minute, "1h": time.Hour} {
+		lease := m.do(logical.ReadOperation, "creds/r", map[string]any{"ttl": asked})
+		if lease.Secret.TTL != want || lease.Secret.MaxTTL != want {
+			t.Errorf("ttl=%s: lease of %v, at most %v", asked, lease.Secret.TTL, lease.Secret.MaxTTL)
+		}
+
+		if got, want := lease.Data["expires_at"], m.clock.Add(want+expiryMargin).Format(time.RFC3339); got != want {
+			t.Errorf("ttl=%s: expires_at %v, want %v", asked, got, want)
+		}
+
+		accounts := m.fake.places[""]
+		if got := accounts[len(accounts)-1].Tokens[0].Expires; !got.Equal(m.clock.Add(want + expiryMargin)) {
+			t.Errorf("ttl=%s: Grafana has %v", asked, got)
+		}
+	}
+
+	for _, asked := range []string{"61m", "0", "-5m"} {
+		resp, err := m.try(logical.ReadOperation, "creds/r", map[string]any{"ttl": asked})
+		if err == nil && resp != nil {
+			// The framework refuses a negative one itself.
+			err = resp.Error()
+		}
+
+		if err == nil || !strings.Contains(err.Error(), "ttl") {
+			t.Errorf("ttl=%s: got %v", asked, err)
+		}
+	}
+
+	m.wantRecords(3)
+
+	// The next request without it is not affected.
+	if lease := m.issue("r"); lease.Secret.TTL != 15*time.Minute || lease.Secret.MaxTTL != time.Hour {
+		t.Errorf("lease of %v, at most %v", lease.Secret.TTL, lease.Secret.MaxTTL)
+	}
+}

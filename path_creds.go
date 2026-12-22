@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -30,6 +31,10 @@ func (b *backend) pathCreds() *framework.Path {
 		Pattern: "creds/" + framework.GenericNameRegex("name"),
 		Fields: map[string]*framework.FieldSchema{
 			"name": {Type: framework.TypeString, Description: "Name of the role."},
+			"ttl": {
+				Type:        framework.TypeDurationSecond,
+				Description: "Make the credential last this long at most, renewals included. No longer than max_ttl of the role.",
+			},
 		},
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.ReadOperation: &framework.PathOperation{Callback: knownFieldsOnly(b.credsRead), ForwardPerformanceStandby: true},
@@ -69,6 +74,15 @@ func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framew
 		return nil, badRequest("unknown role %q", name)
 	}
 
+	if len(sentFields(d, "ttl")) > 0 {
+		asked, longest := int64(d.Get("ttl").(int)), r.MaxTTL
+		if asked < 1 || asked > longest {
+			return nil, badRequest("ttl must be between one second and max_ttl of the role, which is %s", time.Duration(longest)*time.Second)
+		}
+
+		r.TTL, r.MaxTTL = asked, asked
+	}
+
 	t, err := r.target(cfg)
 	if err != nil {
 		return nil, err
@@ -103,6 +117,9 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 		}
 
 		rec.IdentityID = identity.ID
+		r.Realms = identity.Realms
+	} else if r.Realms, err = c.resolveRealms(ctx, r.Realms); err != nil {
+		return nil, err
 	}
 
 	g, err := b.prepareGrants(ctx, s, cfg, c, r, t)
@@ -112,6 +129,16 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 
 	if g != nil {
 		defer g.release()
+	}
+
+	var stack *cloudStack
+	if g != nil {
+		stack = g.stack
+	}
+
+	where, err := c.whereToUse(ctx, cfg, t, stack, r.Realms)
+	if err != nil {
+		return nil, err
 	}
 
 	mountMax := b.System().MaxLeaseTTL()
@@ -150,6 +177,8 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 		"credential_type": r.Type,
 		"expires_at":      expires.UTC().Format(time.RFC3339),
 	}
+
+	maps.Copy(data, where)
 
 	if t.Stack != "" {
 		data["stack"] = t.Stack

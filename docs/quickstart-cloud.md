@@ -16,6 +16,8 @@ In the Grafana Cloud portal, go to **Security > Access Policies** and create an 
 | Service account tokens | `stack-service-accounts:write` |
 | Service account tokens for roles with `teams` or `rbac_roles` | `stack-service-accounts:write`, `stacks:read` |
 
+Add `stacks:read` in any case. With it, each credential comes with the address to use it at, and you can name stacks by their slug.
+
 Pick the smallest realm that works. A parent whose realm is one stack cannot create a policy for the whole organisation. A parent whose realm is the organisation can create any policy in it, **including one with scopes that the parent does not have**.
 
 Add a token to the policy named `openbao-parent`, with no expiry, and save the value in `parent-token.txt`. Note the policy's region, such as `prod-eu-west-2`.
@@ -43,12 +45,12 @@ Create an access policy for each lease:
 bao write grafana/role/collector \
     credential_type=access_policy_token \
     scopes=metrics:write,logs:write,traces:write \
-    realms='[{"type":"stack","identifier":"123456"}]' \
+    realms='[{"type":"stack","identifier":"example"}]' \
     ttl=12h max_ttl=72h
 bao read grafana/creds/collector
 ```
 
-`identifier` is the numeric ID of the stack, or of the organisation with `"type":"org"`. The portal shows both.
+`identifier` is the stack's slug or numeric ID. For the whole organisation, use `"type":"org"` and its numeric ID, which the portal shows.
 
 Or add tokens to a policy you already have, which uses less of the [rate limit](security.md#the-cloud-rate-limit):
 
@@ -89,5 +91,7 @@ template {
   destination = "/run/collector/grafana-token"
 }
 ```
+
+The same lease holds the addresses and user names to send to, such as `{{ .Data.otlp_url }}` and `{{ .Data.otlp_username }}`. See the [full list](reference/api.md#grafanacredsname).
 
 A tool that reads `creds/` on a timer without renewing gets a new credential every time. That spends the rate limit and leaves each earlier credential alive until its lease ends.
