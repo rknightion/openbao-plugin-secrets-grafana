@@ -161,7 +161,7 @@ Before it creates anything, the engine stores a **cleanup record**. The record s
 4.  Create the identity if the role says so, with the name from step 2. Then create the token, with the same name and a Grafana expiry of now + `max_ttl` + one minute.
 5.  Return the token under a lease that holds the record's key and the two TTLs.
 
-If step 4 fails, the engine runs the cleanup at once. If Grafana clearly refused the create (a 4xx), a successful cleanup also deletes the record. If the outcome is unknown (a timeout, a lost connection, a 5xx), the record stays until T whatever the cleanup found, because Grafana may still finish the create.
+If step 4 fails, the engine runs the cleanup at once. If Grafana clearly refused the create (a 4xx), a successful cleanup also deletes the record. If the outcome is unknown (a timeout, a lost connection, a 5xx), the record stays until T whatever the cleanup found, because Grafana may still finish the create. If the cleanup itself fails, it is queued for the next minute, as in section 5.
 
 The extra minute covers the time between setting the token's expiry and starting the lease, so a lease renewed to its limit does not outlast its token. If an instance has a maximum token lifetime and refuses the request, the error passes on Grafana's message and says to lower `max_ttl`. The lease keeps the TTLs it was issued with, so renewing needs no call to Grafana and later role edits do not affect it.
 

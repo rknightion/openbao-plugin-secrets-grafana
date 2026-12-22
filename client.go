@@ -290,6 +290,12 @@ func (c *client) failure(operation string, resp *http.Response, raw []byte) erro
 	return e
 }
 
+// incomplete is for a search that ended before Grafana's own count or paging
+// says it should. Not finding a credential in it proves nothing.
+func incomplete(operation string) error {
+	return &apiError{Operation: operation, Message: "Grafana returned an incomplete list"}
+}
+
 func requestID() string {
 	id := make([]byte, 16)
 	_, _ = rand.Read(id) // never fails
@@ -422,8 +428,12 @@ func (c *client) findAccount(ctx context.Context, stack, name string) (*object, 
 		}
 
 		seen += len(out.ServiceAccounts)
-		if len(out.ServiceAccounts) == 0 || seen >= out.TotalCount {
+		if seen >= out.TotalCount {
 			return nil, nil
+		}
+
+		if len(out.ServiceAccounts) == 0 {
+			return nil, incomplete("find_account")
 		}
 	}
 }
@@ -536,8 +546,12 @@ func (c *client) listCloud(ctx context.Context, operation, path string, query ur
 		}
 
 		next := out.Metadata.Pagination
-		if next.NextPage == "" || next.PageCursor == "" || next.PageCursor == query.Get("pageCursor") {
+		if next.NextPage == "" {
 			return objects, nil
+		}
+
+		if next.PageCursor == "" || next.PageCursor == query.Get("pageCursor") {
+			return nil, incomplete(operation)
 		}
 
 		query.Set("pageCursor", next.PageCursor)

@@ -47,6 +47,8 @@ type fakeGrafana struct {
 	fresh int
 	// pageSize caps every page.
 	pageSize int
+	// cutShort ends every search early while still saying that there is more.
+	cutShort bool
 }
 
 func newFake(t *testing.T) *fakeGrafana {
@@ -317,6 +319,11 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 			pagination = map[string]any{"pageCursor": strconv.Itoa(end), "nextPage": "/v1/next"}
 		}
 
+		if f.cutShort {
+			end = start
+			pagination = map[string]any{"pageCursor": query.Get("pageCursor"), "nextPage": "/v1/next"}
+		}
+
 		reply(w, http.StatusOK, map[string]any{
 			"items": items[start:end], "metadata": map[string]any{"pagination": pagination},
 		})
@@ -327,6 +334,11 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 	page, _ := strconv.Atoi(query.Get("page"))
 	start := min((page-1)*f.pageSize, len(items))
 	end := min(start+f.pageSize, len(items))
+
+	if f.cutShort {
+		end = start
+	}
+
 	reply(w, http.StatusOK, map[string]any{"totalCount": len(items), "serviceAccounts": items[start:end]})
 }
 

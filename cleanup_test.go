@@ -118,3 +118,30 @@ func TestGivesUpAfterThirtyDays(t *testing.T) {
 		t.Error("nothing in the log")
 	}
 }
+
+func TestASearchThatIsCutShortProvesNothing(t *testing.T) {
+	for name, role := range map[string]map[string]any{
+		"account":         {"basic_role": "Viewer", "stack": "example"},
+		"policy":          {"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": stackRealm},
+		"attached policy": {"credential_type": "access_policy_token", "access_policy": "writer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t).cloud()
+			m.fake.seed(place, "writer")
+			m.write("role/r", role)
+			lease := m.issue("r")
+
+			m.fake.cutShort = true
+
+			if _, err := m.revoke(lease); err == nil {
+				t.Fatal("took an incomplete search as proof that the credential is gone")
+			}
+
+			m.fake.cutShort = false
+			m.periodic()
+			m.wantNames("example")
+			m.wantNames(place, "writer")
+			m.wantRecords(0)
+		})
+	}
+}
