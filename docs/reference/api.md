@@ -34,6 +34,18 @@ Reads also show:
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `retiring_token_name` | An old parent token that is still to be deleted |
 
+## `grafana/config/check`
+
+Read. Tries the parent credential in Grafana now, and fails if it is not usable.
+
+| Field | Meaning |
+| --- | --- |
+| `usable` | Always `true`; otherwise the request fails with the reason |
+| `parent_expires_at` | When the parent token expires, if the engine knows that it does |
+| `rotation_due` | When the engine will replace it, with `rotation_period` |
+
+A warning says what the parent cannot do, and whether it cannot be rotated.
+
 ## `grafana/config/rotate-root`
 
 Write, with no fields. Creates a new token for `parent_identity`, stores it, and deletes `parent_token_name`. The new token expires after `parent_ttl`, if that is set. Returns the new `parent_token_name`. See [Rotate the parent](../operations.md#rotate-the-parent).

@@ -22,6 +22,7 @@ type metrics struct {
 	// These two have no labels. They are vectors so that they can be absent.
 	rotationDue  *prometheus.GaugeVec
 	parentExpiry *prometheus.GaugeVec
+	usable       *prometheus.GaugeVec
 }
 
 func newMetrics(version, commit string) *metrics {
@@ -45,6 +46,7 @@ func newMetrics(version, commit string) *metrics {
 			Help: "Credentials that should be gone from Grafana and were not after the last run.",
 		}),
 		rotationDue:  gauge("parent_rotation_due_timestamp_seconds", "When the parent token is due to be replaced. Absent without rotation_period."),
+		usable:       gauge("parent_usable", "Whether Grafana accepted the parent token at the last check, 1 or 0. Absent until the first check."),
 		parentExpiry: gauge("parent_expiry_timestamp_seconds", "When the parent token expires. Absent if it does not, or if that is not known."),
 	}
 
@@ -54,7 +56,7 @@ func newMetrics(version, commit string) *metrics {
 	}, []string{"version", "revision"})
 	build.WithLabelValues(version, commit).Set(1)
 
-	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, m.rotationDue, m.parentExpiry, build)
+	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, m.usable, m.rotationDue, m.parentExpiry, build)
 
 	return m
 }

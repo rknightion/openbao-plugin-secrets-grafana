@@ -90,6 +90,7 @@ func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framew
 
 	resp, err := b.issue(ctx, req.Storage, cfg, r, t, name)
 	b.metrics.issue.WithLabelValues(r.Type, outcome(err)).Inc()
+	b.health.noticed(err)
 
 	return resp, codedError(err)
 }

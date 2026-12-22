@@ -1,5 +1,5 @@
 ---
-description: Rotate the parent, read the metrics and fix problems with openbao-plugin-secrets-grafana.
+description: Check and rotate the parent, use the metrics, dashboard and alerts, and fix problems with openbao-plugin-secrets-grafana.
 ---
 
 # Operations
@@ -45,6 +45,14 @@ bao write grafana/config rotation_period=240h parent_ttl=720h
 
 If the parent that you made by hand expires sooner than the schedule expects, the engine rotates it half way to its expiry.
 
+## Check the parent
+
+```sh
+bao read grafana/config/check
+```
+
+This tries the parent credential in Grafana. If Grafana does not accept it, the command fails with the reason. If it works but cannot be rotated, for example because somebody renamed its service account, there is a warning.
+
 ## Move Grafana to another address
 
 1. Revoke the open leases: `bao lease revoke -prefix -sync grafana/creds`
@@ -64,6 +72,7 @@ The engine never deletes at the new address what it created at the old one. It k
 | `openbao_grafana_rotate_total` | `outcome` |
 | `openbao_grafana_upstream_requests_total` | `operation`, `status` |
 | `openbao_grafana_cleanup_overdue` | |
+| `openbao_grafana_parent_usable` | |
 | `openbao_grafana_parent_rotation_due_timestamp_seconds` | |
 | `openbao_grafana_parent_expiry_timestamp_seconds` | |
 | `openbao_grafana_build_info` | `version`, `revision` |
@@ -72,21 +81,38 @@ The engine never deletes at the new address what it created at the old one. It k
 
 The two times are missing when they do not apply: without `rotation_period`, or if the parent has no expiry. The engine learns the expiry only if `parent_identity` and `parent_token_name` are set.
 
-Alerts worth having:
+`openbao_grafana_parent_usable` is 1 if Grafana accepted the parent at the last check and 0 if it did not. The engine checks about every ten minutes, and within a minute of a request that Grafana refuses with a 401.
 
-```promql
-# Something should be gone from Grafana and is not. Use "for: 1h".
-openbao_grafana_cleanup_overdue > 0
+### Collect them
 
-# Scheduled rotation is failing.
-time() - openbao_grafana_parent_rotation_due_timestamp_seconds > 900
+Give each mount a scrape job of its own, because the metrics do not name their mount:
 
-# The parent expires within a week, and no schedule will replace it.
-(openbao_grafana_parent_expiry_timestamp_seconds - time() < 604800)
-  unless openbao_grafana_parent_rotation_due_timestamp_seconds
+```yaml
+scrape_configs:
+  - job_name: grafana-prod
+    metrics_path: /v1/grafana/metrics
+    static_configs:
+      - targets: ["openbao.example.com:8200"]
 ```
 
-The OpenBao log says why. These numbers come from the engine, so they stop when OpenBao does. Watch OpenBao itself too.
+In a cluster, list every node as a target.
+
+### Dashboard and alerts
+
+The repository has both:
+
+- [`dashboard.json`](https://github.com/rknightion/openbao-plugin-secrets-grafana/blob/main/dashboard.json): in Grafana, go to **Dashboards > New > Import** and upload it. It shows a mount for each scrape job.
+- [`alerts.yaml`](https://github.com/rknightion/openbao-plugin-secrets-grafana/blob/main/alerts.yaml): rules for Prometheus, Mimir or Grafana Cloud.
+
+| Alert | Meaning |
+| --- | --- |
+| `OpenBaoGrafanaParentNotUsable` | Grafana does not accept the parent, so nothing can be issued or revoked |
+| `OpenBaoGrafanaIssueFailing` | More than half of the requests for credentials fail |
+| `OpenBaoGrafanaCleanupOverdue` | Something should be gone from Grafana and is not |
+| `OpenBaoGrafanaRotationLate` | The scheduled rotation is failing |
+| `OpenBaoGrafanaParentExpires` | The parent expires within a week, and no schedule will replace it |
+
+These numbers come from the engine, so they stop when OpenBao does. Watch OpenBao itself too.
 
 ## Credentials that could not be deleted
 

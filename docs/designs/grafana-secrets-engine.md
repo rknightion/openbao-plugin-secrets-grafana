@@ -135,6 +135,7 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 | Path | Operations | Purpose |
 | --- | --- | --- |
 | `config` | read, write, delete | Parent credential and target |
+| `config/check` | read | Try the parent credential now |
 | `config/rotate-root` | write | Replace the parent token |
 | `role/<name>` | read, write, delete | Define a role |
 | `role/` | list | List roles |
@@ -145,7 +146,7 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 
 **`config` fields.** `mode`; `url` (required in `grafana` mode, sub-paths allowed; defaults to `https://grafana.com/api` in `cloud` mode); `token`; `region` (`cloud` only, default for roles); `ca_cert` (PEM, for a private CA); `tls_min_version` (`1.3` by default, or `1.2` for a Grafana that cannot use 1.3); `parent_identity` and `parent_token_name` (optional, for rotation: the name of the service account or access policy that the parent token belongs to, and the token's own name); `verify_connection` (default true, not stored). A write changes only the fields it names. Changing `url` needs `token` in the same write, so that somebody who can write `config` cannot have the stored credential sent elsewhere. Writing `token` clears the two `parent_` fields unless the same write sets them. Reads never return `token`; they report whether it is set. A plain `http` URL is accepted with a warning.
 
-With `verify_connection`, a write makes one read call: a service account search in `grafana` mode, an access policy list in `cloud` mode. A 401 or a connection failure refuses the write. A 403 is accepted with a warning, because a parent may legitimately hold only the other credential type's scopes. In `cloud` mode the call needs a region, so without one the write succeeds with a warning that nothing was checked. Set it to false to configure a mount before its Grafana is reachable.
+With `verify_connection`, a write makes one read call: a service account search in `grafana` mode, an access policy list in `cloud` mode. A 401 or a connection failure refuses the write. A 403 is accepted with a warning, because a parent may legitimately hold only the other credential type's scopes. In `cloud` mode the call needs a region. Without one, the engine asks for a stack that does not exist, which needs no scope: the Cloud API answers 401 for a bad token and 409 for a good one. `config/check` makes the same call, and so does the periodic task about every ten minutes, and at its next run after a 401, for the gauge `parent_usable`. Set it to false to configure a mount before its Grafana is reachable.
 
 **`role` fields.** `credential_type` (`service_account_token`, the default, or `access_policy_token`); the identity fields from section 2; `stack` (`cloud` mode, required for service account tokens); `region` (access policy tokens, falls back to the config's); `ttl`; `max_ttl`. A write replaces the whole role, so a role can move from attach to create without leftovers. `ttl` defaults to one hour, and `max_ttl` to the same as `ttl`, so that a short lease never carries a long-lived token by accident. OpenBao's own default of 32 days would do that. Both are capped by the mount's maximum. A role is checked against the mode when written and again when used.
 
@@ -216,7 +217,7 @@ One small client on `net/http`, in this repository. The Cloud API and the instan
 
 ### 8. Observability
 
-`metrics` exposes counters for issue, revoke, periodic cleanup and rotate by credential type and outcome, a gauge of overdue cleanup records, and upstream requests by operation and status class. Role names are not labels. Logs name objects by token name and ID, never by value.
+`metrics` exposes counters for issue, revoke, periodic cleanup and rotate by credential type and outcome, a gauge of overdue cleanup records, and upstream requests by operation and status class. The repository has a dashboard and alert rules for them, and a test checks that both use only metrics that exist. Role names are not labels. Logs name objects by token name and ID, never by value.
 
 ## Alternatives Considered
 
@@ -338,6 +339,7 @@ One registry for each mount. Prefix `openbao_grafana_`.
 | `rotate_total` | `outcome` |
 | `upstream_requests_total` | `operation` (the names in Contract 1), `status`: `2xx`, `3xx`, `4xx`, `429`, `5xx`, `error` |
 | `cleanup_overdue` (gauge) | none; names with a due record left after the last run, skipped ones included. A record and its copy count once |
+| `parent_usable` (gauge) | none; 1 or 0, from the last check. A `grafana` parent that may not read service accounts counts as 0. Absent until the first check |
 | `parent_rotation_due_timestamp_seconds`, `parent_expiry_timestamp_seconds` (gauges) | none; absent when they do not apply |
 | `build_info` | `version`, `revision` |
 

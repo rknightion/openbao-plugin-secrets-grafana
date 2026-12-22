@@ -278,6 +278,7 @@ func (b *backend) periodic(ctx context.Context, req *logical.Request) error {
 	}
 
 	b.metrics.parent(cfg)
+	b.checkHealthIfDue(ctx, cfg)
 
 	if _, err := b.cleanAll(ctx, req.Storage); !errors.Is(err, errCleanupRunning) {
 		return err

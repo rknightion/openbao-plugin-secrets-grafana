@@ -93,7 +93,7 @@ func TestVerifyConnection(t *testing.T) {
 	}
 
 	m = newMount(t)
-	resp = m.write("config", map[string]any{"mode": "cloud", "token": parentValue})
+	resp = m.write("config", map[string]any{"mode": "cloud", "url": m.fake.URL, "token": parentValue})
 
 	if !strings.Contains(strings.Join(resp.Warnings, "\n"), "region is not set") {
 		t.Errorf("warnings: %v", resp.Warnings)
