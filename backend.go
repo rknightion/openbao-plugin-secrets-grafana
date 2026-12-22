@@ -32,6 +32,10 @@ type backend struct {
 	// covers it.
 	rotateAfter time.Time
 
+	// cleanMu lets one cleanup run at a time.
+	cleanMu  sync.Mutex
+	attempts attempts
+
 	transportMu  sync.Mutex
 	transport    *http.Transport
 	transportTLS tlsSettings
@@ -60,6 +64,7 @@ func newBackend(version, commit string) *backend {
 		metrics:   newMetrics(version, commit),
 		now:       time.Now,
 		retryWait: time.Second,
+		attempts:  attempts{byName: map[string]attempt{}},
 	}
 
 	b.Backend = &framework.Backend{
@@ -76,6 +81,8 @@ func newBackend(version, commit string) *backend {
 			b.pathRoleList(),
 			b.pathRole(),
 			b.pathCreds(),
+			b.pathCleanupList(),
+			b.pathCleanupRetry(),
 			b.pathInfo(),
 			b.pathMetrics(),
 		},

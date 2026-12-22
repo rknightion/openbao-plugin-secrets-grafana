@@ -48,6 +48,8 @@ type fakeGrafana struct {
 	fresh int
 	// slow runs while a token is being created.
 	slow func()
+	// before runs at the start of every call, and may hold it up.
+	before func()
 	// pageSize caps every page.
 	pageSize int
 	// cutShort ends every search early while still saying that there is more.
@@ -200,6 +202,14 @@ func parseCall(r *http.Request) (fakeCall, bool) {
 }
 
 func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	before := f.before
+	f.mu.Unlock()
+
+	if before != nil {
+		before()
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

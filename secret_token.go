@@ -70,6 +70,8 @@ func (b *backend) revoke(ctx context.Context, req *logical.Request, _ *framework
 			return nil, err
 		}
 
+		b.attempts.skip(rec.Name, skippedOtherURL)
+
 		warning := fmt.Sprintf("%s was not deleted from %s, because config no longer points there; the token works until it expires", rec.Name, rec.URL)
 		b.Logger().Warn(warning)
 		b.metrics.revoke.WithLabelValues(rec.Type, outcomeSkipped).Inc()
@@ -85,6 +87,8 @@ func (b *backend) revoke(ctx context.Context, req *logical.Request, _ *framework
 		if queueErr := b.queueNow(ctx, req.Storage, key, rec); queueErr != nil {
 			b.Logger().Warn("could not queue a failed revocation", "name", rec.Name, "error", queueErr)
 		}
+
+		b.attempts.failed(rec.Name, err, b.now())
 
 		return nil, err
 	}

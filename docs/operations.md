@@ -88,6 +88,24 @@ time() - openbao_grafana_parent_rotation_due_timestamp_seconds > 900
 
 The OpenBao log says why. These numbers come from the engine, so they stop when OpenBao does. Watch OpenBao itself too.
 
+## Credentials that could not be deleted
+
+If Grafana cannot be reached or refuses, the engine tries again about every minute. To see what is waiting, and why:
+
+```sh
+bao list -detailed grafana/cleanup
+```
+
+After you fix the cause, you can wait a minute, or try at once:
+
+```sh
+bao write -f grafana/cleanup/retry
+```
+
+If `skipped` is not 0 and nothing else is wrong, run it again. After one error that could affect a whole Grafana, the engine leaves the rest for the next run.
+
+It stops trying 30 days after the token has expired, and logs the name.
+
 ## Problems
 
 | What you see | What to do |

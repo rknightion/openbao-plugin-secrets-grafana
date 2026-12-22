@@ -113,6 +113,7 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 	now := b.now()
 	expires := now.Add(lifetime)
 	rec.Due = expires.Add(cleanupMargin).Unix()
+	rec.TokenExpiresAt = expires.Unix()
 
 	// Stored before anything exists in Grafana, so that nothing can be left
 	// there without a record of it.
@@ -212,12 +213,14 @@ func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 	defer cancel()
 
-	if err := b.cleanUp(ctx, cfg, rec); err != nil {
-		b.Logger().Warn("could not clean up after a failure; will try again", "name", rec.Name, "error", err)
+	if cleanErr := b.cleanUp(ctx, cfg, rec); cleanErr != nil {
+		b.Logger().Warn("could not clean up after a failure; will try again", "name", rec.Name, "error", cleanErr)
 
 		if err := b.queueNow(ctx, s, key, rec); err != nil {
 			b.Logger().Warn("could not queue the cleanup; it stays for later", "name", rec.Name, "error", err)
 		}
+
+		b.attempts.failed(rec.Name, cleanErr, b.now())
 
 		return
 	}
