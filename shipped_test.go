@@ -53,10 +53,10 @@ func TestShippedFilesMatchTheMetrics(t *testing.T) {
 		}
 	}
 
-	docs := read("docs/operations.md")
+	docs := read("docs/reference/metrics.md")
 	for name := range known {
 		if !strings.Contains(docs, "`"+name+"`") {
-			t.Errorf("docs/operations.md does not describe %s", name)
+			t.Errorf("docs/reference/metrics.md does not describe %s", name)
 		}
 	}
 }

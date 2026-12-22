@@ -1,5 +1,7 @@
 ---
 description: Every path, field and response of openbao-plugin-secrets-grafana.
+kind: reference
+reader: operator
 ---
 
 # API reference
@@ -148,4 +150,4 @@ HTTP 409 means that a run is already going on.
 
 ## `grafana/info` and `grafana/metrics`
 
-Read, without an OpenBao token. `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. For `metrics`, see [Metrics](../operations.md#metrics).
+Read, without an OpenBao token. `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. For `metrics`, see [Metrics](metrics.md).

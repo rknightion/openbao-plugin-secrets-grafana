@@ -32,6 +32,7 @@ Read it at [m7kni.io/openbao-plugin-secrets-grafana](https://m7kni.io/openbao-pl
 - [Quick start for self-managed Grafana](docs/quickstart-oss.md)
 - [Quick start for Grafana Cloud](docs/quickstart-cloud.md)
 - [API reference](docs/reference/api.md)
+- [Metrics](docs/reference/metrics.md)
 - [Security and limits](docs/security.md)
 - [Operations](docs/operations.md), with a [dashboard](dashboard.json) and [alert rules](alerts.yaml)
 - [Design](docs/designs/grafana-secrets-engine.md)

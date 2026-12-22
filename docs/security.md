@@ -1,5 +1,7 @@
 ---
 description: What the parent credential can do, who can use it, and what openbao-plugin-secrets-grafana cannot clean up.
+kind: explanation
+reader: operator
 ---
 
 # Security and limits

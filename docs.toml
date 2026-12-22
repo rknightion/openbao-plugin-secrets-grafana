@@ -35,6 +35,7 @@ Installation = "installation.md"
 [[site.nav]]
 Reference = [
     { "API Paths" = "reference/api.md" },
+    { "Metrics" = "reference/metrics.md" },
 ]
 
 [[site.nav]]
@@ -44,7 +45,7 @@ Security = "security.md"
 Operations = "operations.md"
 
 [[site.nav]]
-Design = [
+"Design records" = [
     { "The Engine" = "designs/grafana-secrets-engine.md" },
     { "Scheduled Rotation" = "designs/scheduled-rotation.md" },
     { "Waiting Cleanups" = "designs/waiting-cleanups.md" },

@@ -1,11 +1,16 @@
 ---
 description: The design of giving existing RBAC roles and teams to the service accounts that openbao-plugin-secrets-grafana creates.
+kind: design
+reader: contributor
+design_status: built
 ---
 
 # Existing RBAC roles and teams for created service accounts
 
+This page records a design. For how to give a role existing teams and RBAC roles today, see the [role fields](../reference/api.md#grafanarolename) and [what the parent needs](../security.md#the-parent-credential).
+
 *   **Author:** Rob Knight
-*   **Status:** Approved by a non-interactive EGM design review
+*   **Review:** Approved by a non-interactive EGM design review
 *   **Date:** 2026-12-22
 
 ## Overview
