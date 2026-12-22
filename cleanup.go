@@ -41,7 +41,7 @@ type cleanupRecord struct {
 	IdentityID string `json:"identity_id,omitempty"`
 	// nothing is set if Grafana refused to create what the record names.
 	nothing bool
-	// TokenExpiresAt is in Unix seconds. 0 means never, or a record from v0.1.
+	// TokenExpiresAt is in Unix seconds. 0 means never, or a record from v0.1.0.
 	TokenExpiresAt int64 `json:"token_expires_at,omitempty"`
 	// LinkedKey joins a record to its copy that is due sooner. See queueNow.
 	LinkedKey string `json:"linked_key,omitempty"`
