@@ -55,6 +55,27 @@ bao read grafana/info
 
 These docs use the path `grafana`. Use one mount for each Grafana organisation or Grafana Cloud organisation.
 
+## Upgrade
+
+Register the new version next to the old one, move the mount to it, and reload it:
+
+1. Put the new binary in the `plugin_directory` under a name of its own, such as `openbao-plugin-secrets-grafana-v0.1.1`. Leave the old one in place.
+2. Register it and switch:
+
+    ```sh
+    bao plugin register \
+        -sha256="<sha256 of the new binary>" \
+        -command=openbao-plugin-secrets-grafana-v0.1.1 \
+        -version=v0.1.1 \
+        secret openbao-plugin-secrets-grafana
+    bao secrets tune -plugin-version=v0.1.1 grafana
+    bao plugin reload -mounts=grafana/
+    ```
+
+3. `bao read grafana/info` shows the version that runs.
+
+The configuration, roles and leases stay. In a cluster, put the binary on every node first, and add `-scope=global` to the reload.
+
 ## Verify a release
 
 The image and binaries have build provenance:
