@@ -27,6 +27,7 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 	m.wantRecords(2)
 	m.periodic()
 	m.wantRecords(2)
+	m.wantMetric("openbao_grafana_cleanup_overdue 1")
 
 	delete(m.fake.status, "DELETE identity")
 	m.periodic()
@@ -144,4 +145,67 @@ func TestASearchThatIsCutShortProvesNothing(t *testing.T) {
 			m.wantRecords(0)
 		})
 	}
+}
+
+func TestOneStuckRecordDoesNotStopTheOthers(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	m.fake.seed("", "ci")
+	m.write("role/stuck", map[string]any{"service_account": "ci"})
+
+	// The oldest record is the only one whose cleanup lists tokens.
+	m.issue("stuck")
+	m.clock = m.clock.Add(time.Second)
+
+	for range 3 {
+		m.issue("r")
+	}
+
+	m.fake.status["GET token"] = http.StatusForbidden
+	m.after(2 * time.Hour)
+	m.wantRecords(4)
+	m.after(time.Minute)
+	m.wantRecords(1)
+	m.wantMetric("openbao_grafana_cleanup_overdue 1")
+}
+
+// A copy that is due now must not drop out before the token itself has ended.
+func TestLongLivedTokenIsNotGivenUpEarly(t *testing.T) {
+	const day = 24 * time.Hour
+
+	m := newMount(t).grafana()
+	m.b.System().(*logical.StaticSystemView).MaxLeaseTTLVal = 100 * day
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "1440h"})
+	lease := m.issue("r")
+
+	m.fake.status["DELETE identity"] = http.StatusForbidden
+
+	if _, err := m.revoke(lease); err == nil {
+		t.Fatal("no error")
+	}
+
+	m.after(45 * day)
+	m.wantRecords(2)
+	m.wantMetric("openbao_grafana_cleanup_overdue 1")
+	m.after(46 * day)
+	m.wantRecords(0)
+
+	if !strings.Contains(m.logs.String(), "giving up on a cleanup") {
+		t.Error("nothing in the log")
+	}
+
+	// The same for a parent that a failed rotation left.
+	m, _ = rotatable(t, modeGrafana)
+	m.write("config", map[string]any{"parent_ttl": "2160h"})
+	m.fake.late["token"] = true
+
+	if _, err := m.try(logical.UpdateOperation, "config/rotate-root", nil); err == nil {
+		t.Fatal("no error")
+	}
+
+	m.fake.finishLate()
+	clear(m.fake.late)
+	m.fake.status["DELETE token"] = http.StatusForbidden
+	m.after(60 * day)
+	m.wantRecords(1)
 }

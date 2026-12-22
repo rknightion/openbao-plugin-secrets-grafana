@@ -272,4 +272,31 @@ func TestCluster(t *testing.T) {
 	for _, n := range nodes {
 		revoke(find("active"), issue(n))
 	}
+
+	// A failed revocation, seen and repaired through a standby.
+	lease = issue(find("active"))
+	_, viewer := g.account("cluster-viewer", "Viewer")
+	write(find("active"), "config", map[string]any{"token": viewer})
+
+	if err := find("active").Sys().RevokeWithOptions(&api.RevokeOptions{LeaseID: lease.LeaseID, Sync: true}); err == nil {
+		t.Error("revoked with a parent that may not")
+	}
+
+	list, err := find("standby").Logical().List("grafana/cleanup")
+	if err != nil || list == nil {
+		t.Fatalf("listing: %v, %v", list, err)
+	}
+
+	info, _ := list.Data["key_info"].(map[string]any)
+	if details, _ := info[lease.Data["token_name"].(string)].(map[string]any); !strings.Contains(fmt.Sprint(details["last_error"]), "HTTP 403") {
+		t.Errorf("details: %v", list.Data)
+	}
+
+	_, admin := g.account("cluster-repair", "Admin")
+	write(find("active"), "config", map[string]any{"token": admin})
+	write(find("standby"), "cleanup/retry", nil)
+
+	if g.accountExists(lease.Data["token_name"].(string)) {
+		t.Error("the account is still there after a retry")
+	}
 }

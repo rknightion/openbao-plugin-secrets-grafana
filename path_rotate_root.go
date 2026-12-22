@@ -90,6 +90,10 @@ func (b *backend) replaceParent(ctx context.Context, s logical.Storage, schedule
 		IdentityID: identityID,
 		target:     t,
 	}
+	if cfg.ParentTTL != 0 {
+		rec.TokenExpiresAt = now.Unix() + cfg.ParentTTL
+	}
+
 	key := rec.key()
 
 	if err := putJSON(ctx, s, key, rec); err != nil {
