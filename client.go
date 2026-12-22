@@ -39,6 +39,8 @@ type target struct {
 type object struct {
 	ID   string
 	Name string
+	// Disabled identities still get tokens, but Grafana refuses to accept them.
+	Disabled bool
 }
 
 // policySpec is what a new access policy may do.
@@ -394,13 +396,14 @@ func accountsPath(stack string) string {
 }
 
 type numbered struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Key  string `json:"key"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Key        string `json:"key"`
+	IsDisabled bool   `json:"isDisabled"`
 }
 
 func (n numbered) object() *object {
-	return &object{ID: strconv.FormatInt(n.ID, 10), Name: n.Name}
+	return &object{ID: strconv.FormatInt(n.ID, 10), Name: n.Name, Disabled: n.IsDisabled}
 }
 
 func (c *client) findAccount(ctx context.Context, stack, name string) (*object, error) {
@@ -488,9 +491,10 @@ func (c *client) createAccountToken(ctx context.Context, stack, accountID, name 
 // Access policies.
 
 type identified struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Token string `json:"token"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Token  string `json:"token"`
+	Status string `json:"status"`
 }
 
 func regionQuery(region string) url.Values {
@@ -542,7 +546,7 @@ func (c *client) listCloud(ctx context.Context, operation, path string, query ur
 		}
 
 		for _, item := range out.Items {
-			objects = append(objects, object{ID: item.ID, Name: item.Name})
+			objects = append(objects, object{ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive"})
 		}
 
 		next := out.Metadata.Pagination

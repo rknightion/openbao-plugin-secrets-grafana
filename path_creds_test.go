@@ -287,6 +287,40 @@ func TestAttachFollowsTheName(t *testing.T) {
 	m.wantRecords(0)
 }
 
+func TestDisabledIdentityIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mount func(*mount) *mount
+		place string
+		role  map[string]any
+	}{
+		"account": {(*mount).grafana, "", map[string]any{"service_account": "ci"}},
+		"policy": {(*mount).cloud, "region/prod-eu-west-2", map[string]any{
+			"credential_type": "access_policy_token", "access_policy": "ci", "region": "prod-eu-west-2",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := tc.mount(newMount(t))
+			m.write("role/r", tc.role)
+			identity := m.fake.seed(tc.place, "ci")
+			lease := m.issue("r")
+
+			m.fake.set(func() { identity.Disabled = true })
+
+			if _, err := m.try(logical.ReadOperation, "creds/r", nil); err == nil || !strings.Contains(err.Error(), "disabled") {
+				t.Errorf("got %v, want an error that says it is disabled", err)
+			}
+
+			// What was issued before can still be cleaned up.
+			if _, err := m.revoke(lease); err != nil {
+				t.Fatal(err)
+			}
+
+			m.wantNames(tc.place, "ci")
+			m.wantRecords(0)
+		})
+	}
+}
+
 func TestRevokeWhenTheAccountIsGone(t *testing.T) {
 	m := newMount(t).grafana()
 	m.fake.seed("", "ci")

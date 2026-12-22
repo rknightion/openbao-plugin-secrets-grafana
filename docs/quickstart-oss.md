@@ -4,7 +4,7 @@ description: Issue short-lived service account tokens from self-managed Grafana 
 
 # Quick start: self-managed Grafana
 
-This also works for a single Grafana Cloud stack. Use the stack's own address, such as `https://example.grafana.net`.
+For Grafana Cloud, use the [Grafana Cloud quick start](quickstart-cloud.md), even for a single stack. The steps here work on a Cloud stack too, with its own address, such as `https://example.grafana.net`, but they cannot issue access policy tokens.
 
 ## 1. Make the parent credential
 

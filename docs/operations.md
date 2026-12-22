@@ -54,7 +54,7 @@ Alert when `openbao_grafana_cleanup_overdue` stays above 0 for more than an hour
 | `the response is not the expected JSON` | `url` points at something other than Grafana, often a login page in front of it |
 | A TLS error about protocol versions | Grafana, or the proxy before it, cannot use TLS 1.3. Upgrade it, or set `tls_min_version=1.2` |
 | `HTTP 400` that mentions token lifetimes | Lower the role's `max_ttl` to what Grafana allows |
-| An issued token gets `HTTP 401` from Grafana | The role's `service_account` is disabled in Grafana. Grafana still makes tokens for a disabled account, but refuses them |
+| `is disabled in Grafana` | Somebody disabled the role's service account, or made its access policy inactive. Enable it in Grafana. The engine never does that itself |
 
 ### Leases that OpenBao gave up on
 

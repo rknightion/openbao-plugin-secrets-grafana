@@ -157,7 +157,7 @@ Before it creates anything, the engine stores a **cleanup record**. The record s
 
 1.  Read config and role. Work out `ttl` and `max_ttl`, capped by the mount's maximum.
 2.  Build a unique name, `obao-<role>-<random>`, using only `a-z`, `0-9`, `-` and `_`, which is what access policies allow. The role part is lower-cased, other characters become `-`, and it is cut to 64 characters.
-3.  For an attach role, look up the identity by name. Then store the cleanup record, with T five minutes after the token's Grafana expiry. On a standby this write fails before anything exists in Grafana, and OpenBao forwards the request to the active node. The path also sets the SDK's `ForwardPerformanceStandby`, as the siblings do, so that a standby normally does not run it at all.
+3.  For an attach role, look up the identity by name. Refuse if it is disabled, because Grafana would still make a token but not accept it. Then store the cleanup record, with T five minutes after the token's Grafana expiry. On a standby this write fails before anything exists in Grafana, and OpenBao forwards the request to the active node. The path also sets the SDK's `ForwardPerformanceStandby`, as the siblings do, so that a standby normally does not run it at all.
 4.  Create the identity if the role says so, with the name from step 2. Then create the token, with the same name and a Grafana expiry of now + `max_ttl` + one minute.
 5.  Return the token under a lease that holds the record's key and the two TTLs.
 

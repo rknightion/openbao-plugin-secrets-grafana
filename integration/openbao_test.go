@@ -391,6 +391,23 @@ func TestPlugin(t *testing.T) {
 		revoke(lease)
 	})
 
+	t.Run("disabled service account", func(t *testing.T) {
+		id, _ := g.account("switched-off", "Viewer")
+		write("role/off", map[string]any{"service_account": "switched-off"})
+		lease := issue("off")
+		g.call("", "PATCH", fmt.Sprintf("/api/serviceaccounts/%d", id), map[string]any{"isDisabled": true}, nil)
+
+		if _, err := bao.Logical().Read("grafana/creds/off"); err == nil || !strings.Contains(err.Error(), "is disabled in Grafana") {
+			t.Errorf("got %v, want an error that says the account is disabled", err)
+		}
+
+		revoke(lease)
+
+		if names := g.tokenNames(id); len(names) != 1 {
+			t.Errorf("tokens left: %v", names)
+		}
+	})
+
 	t.Run("parent without the rights", func(t *testing.T) {
 		_, viewer := g.account("viewer", "Viewer")
 

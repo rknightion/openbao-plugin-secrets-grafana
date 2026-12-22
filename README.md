@@ -6,10 +6,12 @@
 
 An [OpenBao](https://openbao.org) secrets engine that issues short-lived Grafana credentials and deletes them when their lease ends. It works with self-managed Grafana (OSS or Enterprise) and with Grafana Cloud.
 
-| | Service account tokens (`glsa_`) | Access policy tokens (`glc_`) |
-| --- | --- | --- |
-| Self-managed Grafana, or one Cloud stack | yes | |
-| Grafana Cloud organisation | yes, on any stack | yes |
+| Token | What it is for | Self-managed (OSS or Enterprise) | Grafana Cloud |
+| --- | --- | --- | --- |
+| Service account token (`glsa_`) | Grafana's own API: dashboards, data sources, alert rules | yes | yes, on one stack or many |
+| Access policy token (`glc_`) | Cloud services: sending metrics, logs and traces, Fleet Management, managing stacks | not a feature of self-managed Grafana | yes, for one stack or the whole organisation |
+
+On Grafana Cloud, use `mode=cloud`, even if you have only one stack. It issues both kinds of token. The default mode is for self-managed Grafana.
 
 A role either issues tokens for a service account or access policy you already have, or creates one for each lease and deletes it afterwards.
 

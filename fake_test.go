@@ -25,6 +25,7 @@ type fakeIdentity struct {
 	ID, Name string
 	Body     map[string]any
 	Tokens   []*fakeToken
+	Disabled bool
 }
 
 // fakeGrafana serves the service account API of an instance, the same API
@@ -264,20 +265,27 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 	query := r.URL.Query()
 
 	type item struct {
-		ID   any    `json:"id"`
-		Name string `json:"name"`
+		ID         any    `json:"id"`
+		Name       string `json:"name"`
+		IsDisabled bool   `json:"isDisabled"`
+		Status     string `json:"status,omitempty"`
 	}
 
 	items := []item{}
-	add := func(id, name string) {
+	add := func(id, name string, disabled bool) {
 		if call.policy {
-			items = append(items, item{id, name})
+			status := "active"
+			if disabled {
+				status = "inactive"
+			}
+
+			items = append(items, item{ID: id, Name: name, Status: status})
 
 			return
 		}
 
 		number, _ := strconv.Atoi(id)
-		items = append(items, item{number, name})
+		items = append(items, item{ID: number, Name: name, IsDisabled: disabled})
 	}
 
 	if call.kind == "token" {
@@ -290,7 +298,7 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 
 		if identity != nil {
 			for _, token := range identity.Tokens {
-				add(token.ID, token.Name)
+				add(token.ID, token.Name, false)
 			}
 		}
 
@@ -305,7 +313,7 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 			// The instance matches part of a name, and so does this fake's
 			// Cloud side, to be stricter than the real one.
 			if strings.Contains(identity.Name, wanted+query.Get("name")) {
-				add(identity.ID, identity.Name)
+				add(identity.ID, identity.Name, identity.Disabled)
 			}
 		}
 	}
