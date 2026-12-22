@@ -170,11 +170,12 @@ func TestFailedIssue(t *testing.T) {
 		status      int
 		wantCode    int
 		wantRecords int
+		wantText    string
 	}{
-		"account refused":      {"POST identity", 403, 502, 0},
-		"token refused":        {"POST token", 400, 502, 0},
-		"rate limited":         {"POST token", 429, 429, 0},
-		"token outcome unsure": {"POST token", 500, 502, 1},
+		"account refused":      {"POST identity", 403, 502, 0, "HTTP 403"},
+		"token refused":        {"POST token", 400, 502, 0, "lower max_ttl"},
+		"rate limited":         {"POST token", 429, 429, 0, "HTTP 429"},
+		"token outcome unsure": {"POST token", 500, 502, 1, "HTTP 500"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMount(t).grafana()
@@ -186,6 +187,10 @@ func TestFailedIssue(t *testing.T) {
 			var coded logical.HTTPCodedError
 			if !errors.As(err, &coded) || coded.Code() != tc.wantCode {
 				t.Errorf("got %v, want HTTP %d", err, tc.wantCode)
+			}
+
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("got %q, want it to mention %q", err, tc.wantText)
 			}
 
 			m.wantNames("")
