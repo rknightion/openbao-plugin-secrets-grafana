@@ -166,12 +166,10 @@ func (g grafana) works(token string) bool {
 	}
 }
 
-// startBao builds the plugin, registers it as an operator would, and returns a
-// client for the server.
-func startBao(t *testing.T) *api.Client {
+// buildPlugin compiles the plugin into dir and returns its checksum.
+func buildPlugin(t *testing.T, dir string) string {
 	t.Helper()
 
-	dir := t.TempDir()
 	binary := filepath.Join(dir, pluginName)
 	build := exec.Command("go", "build",
 		"-ldflags", "-X main.version="+pluginVersion+" -X main.commit="+pluginCommit,
@@ -185,6 +183,42 @@ func startBao(t *testing.T) *api.Client {
 	if out, err := exec.Command(binary, "--version").Output(); err != nil || string(out) != pluginName+" 1.2.3 (commit deadbeef)\n" {
 		t.Fatalf("--version: %q, %v", out, err)
 	}
+
+	content, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sum := sha256.Sum256(content)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// mountPlugin registers and mounts the plugin as an operator would.
+func mountPlugin(t *testing.T, client *api.Client, checksum string) {
+	t.Helper()
+
+	err := client.Sys().RegisterPlugin(&api.RegisterPluginInput{
+		Name: pluginName, Type: api.PluginTypeSecrets, Command: pluginName,
+		SHA256: checksum, Version: "v" + pluginVersion,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = client.Sys().Mount("grafana", &api.MountInput{Type: pluginName, Config: api.MountConfigInput{PluginVersion: "v" + pluginVersion}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startBao builds the plugin, registers it as an operator would, and returns a
+// client for the server.
+func startBao(t *testing.T) *api.Client {
+	t.Helper()
+
+	dir := t.TempDir()
+	checksum := buildPlugin(t, dir)
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -228,25 +262,7 @@ func startBao(t *testing.T) *api.Client {
 		return err == nil && health.Initialized && !health.Sealed
 	})
 
-	content, err := os.ReadFile(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sum := sha256.Sum256(content)
-
-	err = client.Sys().RegisterPlugin(&api.RegisterPluginInput{
-		Name: pluginName, Type: api.PluginTypeSecrets, Command: pluginName,
-		SHA256: hex.EncodeToString(sum[:]), Version: "v" + pluginVersion,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	err = client.Sys().Mount("grafana", &api.MountInput{Type: pluginName, Config: api.MountConfigInput{PluginVersion: "v" + pluginVersion}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mountPlugin(t, client, checksum)
 
 	return client
 }

@@ -4,7 +4,7 @@ description: Install openbao-plugin-secrets-grafana from its OCI image or a rele
 
 # Installation
 
-You need OpenBao 2.7 or later on `linux/amd64` or `linux/arm64`. Earlier versions are untested.
+You need OpenBao 2.7 or later on `linux/amd64` or `linux/arm64`. The test suite also passes on 2.6.6, but changes are not checked against it. Grafana 11.6, 12.4, 13.0 and 13.4 pass it too.
 
 Each release has an OCI image at `ghcr.io/rknightion/openbao-plugin-secrets-grafana`, a binary for each architecture, and `checksums.txt`.
 

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/rknightion/openbao-plugin-secrets-grafana/actions/workflows/ci.yml/badge.svg)](https://github.com/rknightion/openbao-plugin-secrets-grafana/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-m7kni.io-003f40)](https://m7kni.io/openbao-plugin-secrets-grafana/)
 
 An [OpenBao](https://openbao.org) secrets engine that issues short-lived Grafana credentials and deletes them when their lease ends. It works with self-managed Grafana (OSS or Enterprise) and with Grafana Cloud.
 
@@ -22,6 +23,8 @@ bao read grafana/creds/dashboards
 ```
 
 ## Documentation
+
+Read it at [m7kni.io/openbao-plugin-secrets-grafana](https://m7kni.io/openbao-plugin-secrets-grafana/), or here:
 
 - [Installation](docs/installation.md)
 - [Quick start for self-managed Grafana](docs/quickstart-oss.md)

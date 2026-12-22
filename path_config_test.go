@@ -1,7 +1,13 @@
 package grafanasecrets
 
 import (
+	"crypto/tls"
+	"encoding/pem"
+	"io"
+	"log"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -95,5 +101,44 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 
 	if m.fake.callCount() != 1 {
 		t.Errorf("%d calls", m.fake.callCount())
+	}
+}
+
+func TestTLS(t *testing.T) {
+	for name, tc := range map[string]struct {
+		newest  uint16
+		config  map[string]any
+		refused string
+	}{
+		"private CA not given": {tls.VersionTLS13, nil, "certificate signed by unknown authority"},
+		"private CA":           {tls.VersionTLS13, map[string]any{"ca_cert": ""}, ""},
+		"1.2 not allowed":      {tls.VersionTLS12, map[string]any{"ca_cert": ""}, "protocol version not supported"},
+		"1.2 allowed":          {tls.VersionTLS12, map[string]any{"ca_cert": "", "tls_min_version": "1.2"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t)
+			server := httptest.NewUnstartedServer(m.fake.Config.Handler)
+			server.TLS = &tls.Config{MaxVersion: tc.newest} //nolint:gosec // an old server is the point
+			server.Config.ErrorLog = log.New(io.Discard, "", 0)
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			data := map[string]any{"url": server.URL, "token": parentValue}
+			maps.Copy(data, tc.config)
+
+			if _, ok := data["ca_cert"]; ok {
+				data["ca_cert"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+			}
+
+			if tc.refused != "" {
+				m.refuse("config", data, tc.refused)
+
+				return
+			}
+
+			m.write("config", data)
+			m.write("role/r", map[string]any{"basic_role": "Viewer"})
+			m.do(logical.ReadOperation, "creds/r", nil)
+		})
 	}
 }

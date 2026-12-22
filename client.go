@@ -101,10 +101,10 @@ func codedError(err error) error {
 	}
 
 	if e.Status == http.StatusTooManyRequests {
-		return logical.CodedError(http.StatusTooManyRequests, e.Error())
+		return logical.CodedError(http.StatusTooManyRequests, err.Error())
 	}
 
-	return logical.CodedError(http.StatusBadGateway, e.Error())
+	return logical.CodedError(http.StatusBadGateway, err.Error())
 }
 
 // client talks to one Grafana instance or to the Grafana Cloud API. The Cloud

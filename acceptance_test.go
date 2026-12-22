@@ -137,10 +137,26 @@ func TestAcceptance(t *testing.T) {
 	run(logical.UpdateOperation, "role/attached-policy", map[string]any{"credential_type": "access_policy_token", "access_policy": parentName, "ttl": "15m"})
 	run(logical.UpdateOperation, "role/account", map[string]any{"basic_role": "Viewer", "stack": stack, "ttl": "15m"})
 
+	accountName := newName("acceptance-target")
+
+	account, err := operator.createAccount(t.Context(), stack, accountName, "Viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := operator.deleteIdentity(context.Background(), target{Type: typeServiceAccount, Stack: stack}, account.ID); err != nil {
+			t.Errorf("DELETE BY HAND: service account %s: %v", accountName, err)
+		}
+	})
+
+	run(logical.UpdateOperation, "role/attached-account", map[string]any{"service_account": accountName, "stack": stack, "ttl": "15m"})
+
 	for _, tc := range []struct{ role, base, path string }{
 		{"policy", defaultCloudURL, "/v1/accesspolicies?region=" + region},
 		{"attached-policy", defaultCloudURL, "/v1/accesspolicies?region=" + region},
 		{"account", instance.URL, "/api/search"},
+		{"attached-account", instance.URL, "/api/search"},
 	} {
 		lease := run(logical.ReadOperation, "creds/"+tc.role, nil)
 		token := lease.Data["token"].(string)
@@ -151,6 +167,60 @@ func TestAcceptance(t *testing.T) {
 		}
 
 		wantStatus(tc.role+" revoked", tc.base, tc.path, token, http.StatusUnauthorized)
+	}
+
+	// Grafana must enforce the limits, not only accept them.
+	selector := `{env="dev"}`
+	run(logical.UpdateOperation, "role/limited", map[string]any{
+		"credential_type": "access_policy_token", "scopes": "accesspolicies:read,metrics:read", "ttl": "15m",
+		"realms":          `[{"type":"stack","identifier":"` + strconv.Itoa(instance.ID) + `","labelPolicies":[{"selector":"{env=\"dev\"}"}]}]`,
+		"allowed_subnets": "192.0.2.0/24",
+	})
+
+	limited := run(logical.ReadOperation, "creds/limited", nil)
+
+	var stored struct {
+		Realms     []realm `json:"realms"`
+		Conditions struct {
+			AllowedSubnets []string `json:"allowedSubnets"`
+		} `json:"conditions"`
+	}
+	if err := operator.do(t.Context(), "get_policy", http.MethodGet, "/v1/accesspolicies/"+limited.Data["identity_id"].(string), regionQuery(region), nil, &stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(stored.Realms) != 1 || len(stored.Realms[0].LabelPolicies) != 1 || stored.Realms[0].LabelPolicies[0].Selector != selector || len(stored.Conditions.AllowedSubnets) != 1 {
+		t.Errorf("Grafana stored %+v", stored)
+	}
+
+	if got := status(defaultCloudURL, "/v1/accesspolicies?region="+region, limited.Data["token"].(string)); got != http.StatusUnauthorized && got != http.StatusForbidden {
+		t.Errorf("a token used from outside its subnets: HTTP %d", got)
+	}
+
+	// Config that points elsewhere leaves the policy to the periodic task.
+	cfg, err := getConfig(t.Context(), storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := *cfg
+	elsewhere.URL = "https://grafana.example.com"
+
+	for _, step := range []struct {
+		cfg *config
+		op  logical.Operation
+	}{{&elsewhere, logical.RevokeOperation}, {cfg, logical.RollbackOperation}} {
+		if err := putJSON(t.Context(), storage, configKey, step.cfg); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := b.HandleRequest(t.Context(), &logical.Request{Operation: step.op, Secret: limited.Secret, Storage: storage}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if left, err := operator.findPolicy(t.Context(), region, limited.Data["token_name"].(string)); err != nil || left != nil {
+		t.Errorf("after the periodic task: %v, %v", left, err)
 	}
 
 	if left, _ := storage.List(t.Context(), cleanupPrefix); len(left) != 0 {
