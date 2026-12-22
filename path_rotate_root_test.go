@@ -312,6 +312,62 @@ func TestRotateRootDuringTheGracePeriod(t *testing.T) {
 	m.wantOneParent(where)
 }
 
+func TestRotateRootReturnsErrReadOnlyAsItIs(t *testing.T) {
+	m, _ := rotatable(t, modeGrafana)
+	m.write("config", map[string]any{"rotation_period": "24h"})
+	m.after(24 * time.Hour)
+
+	if m.config().Retiring == nil {
+		t.Fatal("nothing is retiring")
+	}
+
+	m.storage.refusePut = func(string) error { return logical.ErrReadOnly }
+
+	if _, err := m.try(logical.UpdateOperation, "config/rotate-root", nil); err == nil || err.Error() != logical.ErrReadOnly.Error() {
+		t.Errorf("got %v, want ErrReadOnly so that OpenBao forwards the request", err)
+	}
+}
+
+// A rotation that stopped just after it changed the config leaves a record. If
+// the next rotation runs before that record does, the token still gets its
+// grace period.
+func TestLeftoverRecordKeepsTheGracePeriod(t *testing.T) {
+	for _, mode := range []string{modeGrafana, modeCloud} {
+		t.Run(mode, func(t *testing.T) {
+			m, where := rotatable(t, mode)
+			m.write("config", map[string]any{"rotation_period": "24h"})
+
+			cfg := m.config()
+
+			c, err := m.b.newClient(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			identityID, _, err := c.findParent(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rec := &cleanupRecord{Name: "old", Due: m.clock.Unix(), URL: cfg.URL, IdentityID: identityID, target: cfg.parentTarget()}
+			if err := putJSON(t.Context(), m.storage, rec.key(), rec); err != nil {
+				t.Fatal(err)
+			}
+
+			m.after(24 * time.Hour)
+			m.wantParent("")
+
+			if names := m.fake.names(where); !slices.Contains(names, "broker/old") {
+				t.Fatalf("the old token was deleted early: %v", names)
+			}
+
+			m.wantRecords(0)
+			m.after(rotationGrace)
+			m.wantOneParent(where)
+		})
+	}
+}
+
 func TestScheduledRotationFails(t *testing.T) {
 	m, where := rotatable(t, modeGrafana)
 	m.write("config", map[string]any{"rotation_period": "24h"})

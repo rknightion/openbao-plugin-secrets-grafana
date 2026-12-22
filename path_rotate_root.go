@@ -65,7 +65,9 @@ func (b *backend) replaceParent(ctx context.Context, s logical.Storage, schedule
 
 	if cfg.Retiring != nil {
 		old := cfg.Retiring.TokenName
-		if err := b.retire(ctx, s, cfg); err != nil {
+		if err := b.retire(ctx, s, cfg); errors.Is(err, logical.ErrReadOnly) {
+			return nil, err
+		} else if err != nil {
 			return nil, fmt.Errorf("the last rotation left %s, which could not be deleted: %w", old, err)
 		}
 	}

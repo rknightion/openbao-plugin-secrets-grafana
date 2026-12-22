@@ -192,7 +192,7 @@ Requires `parent_identity` and `parent_token_name`. Under the lock that every co
 4.  In one config write, store the new token and its name, and move the old name, with the identity's ID, to a `retiring` entry. This is the moment of change.
 5.  Delete the new token's cleanup record. Delete the old token, using the new one, and clear `retiring`.
 
-The cleanup function never deletes the token that the config names as its parent. If the engine stops before step 4, the periodic task deletes the new token. If it stops after step 4, or deleting the old token fails, the periodic task deletes the old one while `retiring` is set. Writing a new `token` by hand does not disturb it. Reading `config` shows it as `retiring_token_name`. Another `config/rotate-root` deletes it first.
+The cleanup function never deletes the token that the config names as its parent, or the one in `retiring`, which has its own step. If the engine stops before step 4, the periodic task deletes the new token. If it stops after step 4, or deleting the old token fails, the periodic task deletes the old one while `retiring` is set. Writing a new `token` by hand does not disturb it. Reading `config` shows it as `retiring_token_name`. Another `config/rotate-root` deletes it first.
 
 The new token has no expiry, even if the old one had, unless the operator sets `parent_ttl`. An expiry that passes unnoticed would stop the mount. A Grafana that enforces a maximum token lifetime refuses a token with no expiry, and the error names `parent_ttl`.
 
