@@ -1,0 +1,64 @@
+---
+description: Install openbao-plugin-secrets-grafana from its OCI image or a release binary and enable the secrets engine.
+---
+
+# Installation
+
+You need OpenBao 2.7 or later on `linux/amd64` or `linux/arm64`. Earlier versions are untested.
+
+Each release has an OCI image at `ghcr.io/rknightion/openbao-plugin-secrets-grafana`, a binary for each architecture, and `checksums.txt`.
+
+## From the OCI image
+
+OpenBao can download and register the plugin itself. Add this to its configuration file:
+
+```hcl
+plugin_directory     = "/openbao/plugins"
+plugin_auto_download = true
+plugin_auto_register = true
+
+plugin "secret" "openbao-plugin-secrets-grafana" {
+  image       = "ghcr.io/rknightion/openbao-plugin-secrets-grafana:<release-tag>@sha256:<image-digest>"
+  version     = "<release-tag>"
+  binary_name = "openbao-plugin-secrets-grafana"
+  sha256sum   = "<sha256 of the binary, from checksums.txt>"
+}
+```
+
+OpenBao must be able to write to `plugin_directory`.
+
+## From a release binary
+
+1. Download the binary and `checksums.txt` from the [releases page](https://github.com/rknightion/openbao-plugin-secrets-grafana/releases).
+2. Check it and put it in the `plugin_directory`:
+
+    ```sh
+    sha256sum --ignore-missing -c checksums.txt
+    install -m 0755 openbao-plugin-secrets-grafana_linux_amd64 /openbao/plugins/openbao-plugin-secrets-grafana
+    ```
+
+3. Register it:
+
+    ```sh
+    bao plugin register \
+        -sha256="$(sha256sum /openbao/plugins/openbao-plugin-secrets-grafana | cut -d ' ' -f1)" \
+        -version="<release-tag>" \
+        secret openbao-plugin-secrets-grafana
+    ```
+
+## Enable it
+
+```sh
+bao secrets enable -path=grafana openbao-plugin-secrets-grafana
+bao read grafana/info
+```
+
+These docs use the path `grafana`. Use one mount for each Grafana organisation or Grafana Cloud organisation.
+
+## Verify a release
+
+The image and binaries have build provenance:
+
+```sh
+gh attestation verify openbao-plugin-secrets-grafana_linux_amd64 --repo rknightion/openbao-plugin-secrets-grafana
+```

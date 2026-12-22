@@ -1,0 +1,82 @@
+---
+description: Every path, field and response of openbao-plugin-secrets-grafana.
+---
+
+# API reference
+
+Paths are shown for a mount at `grafana`. A request with an unknown field gets HTTP 400.
+
+## `grafana/config`
+
+Read, write or delete. A write changes only the fields it names.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `grafana` | `grafana` or `cloud`. Fixed once `config` exists |
+| `url` | `https://grafana.com/api` in `cloud` mode | Address of Grafana. Required in `grafana` mode. A path such as `https://example.com/grafana` is fine. Changing it needs `token` in the same write |
+| `token` | required | The parent credential. Never returned; reads show `token_set` |
+| `region` | | `cloud` only. Region of access policies for roles that do not set one, and for rotation |
+| `ca_cert` | the system's | PEM certificates to trust, for a private CA |
+| `tls_min_version` | `1.3` | Set `1.2` only for a Grafana that cannot use TLS 1.3 |
+| `parent_identity` | | Name of the service account or access policy that the parent token belongs to. For rotation |
+| `parent_token_name` | | Name of the parent token itself. For rotation |
+| `verify_connection` | `true` | Try the credential before storing it. Not stored |
+
+Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. Reads show `retiring_token_name` while an old parent token is still to be deleted.
+
+## `grafana/config/rotate-root`
+
+Write, with no fields. Creates a new token for `parent_identity`, stores it, and deletes `parent_token_name`. Returns the new `parent_token_name`. See [Rotate the parent](../operations.md#rotate-the-parent).
+
+## `grafana/role/<name>`
+
+Read, write or delete. List with `grafana/role`. A write replaces the whole role. Changing or deleting a role does not affect credentials already issued.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `credential_type` | `service_account_token` | Or `access_policy_token`, in `cloud` mode |
+| `ttl` | `1h`, or `max_ttl` if that is shorter | Lease length |
+| `max_ttl` | the same as `ttl` | Longest total life, renewals included. The token's expiry in Grafana is this plus one minute |
+
+The mount's maximum lease length caps both times.
+
+For `service_account_token`, give exactly one of the first two:
+
+| Field | Meaning |
+| --- | --- |
+| `service_account` | Name of an existing service account |
+| `basic_role` | Create one for each lease, with the role `None`, `Viewer`, `Editor` or `Admin` |
+| `stack` | Slug of the stack. Required in `cloud` mode, refused in `grafana` mode |
+
+For `access_policy_token`, give `access_policy`, or both `scopes` and `realms`:
+
+| Field | Meaning |
+| --- | --- |
+| `access_policy` | Name of an existing access policy |
+| `scopes` | Create a policy for each lease with these scopes, such as `metrics:write,logs:write` |
+| `realms` | JSON list of what the created policy covers, such as `[{"type":"stack","identifier":"123456"}]`. `type` is `stack` or `org`. A realm can have `labelPolicies`, such as `[{"selector":"{env=\"dev\"}"}]` |
+| `allowed_subnets` | Networks that may use the created policy, such as `192.0.2.0/24` |
+| `region` | Region of the policy. Falls back to the one in `config` |
+
+## `grafana/creds/<name>`
+
+Read. Issues a credential under a renewable lease.
+
+| Field | Meaning |
+| --- | --- |
+| `token` | The credential |
+| `token_id`, `token_name` | The token in Grafana. Names look like `obao-<role>-<random>` |
+| `identity_id` | ID of the service account or access policy |
+| `credential_type` | As in the role |
+| `expires_at` | When the token expires in Grafana if nothing deletes it first |
+| `stack` or `region` | Where it lives, in `cloud` mode |
+
+| Error | Cause |
+| --- | --- |
+| 400 | No such role, no config, or a named identity does not exist |
+| 429 | Grafana's rate limit. The message says how long to wait, if Grafana does |
+| 502 | Grafana refused or failed. The message holds its status and reason |
+
+## `grafana/info` and `grafana/metrics`
+
+Read, without an OpenBao token. `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. For `metrics`, see [Metrics](../operations.md#metrics).
