@@ -88,7 +88,7 @@ func (b *backend) addHelper(ctx context.Context, s logical.Storage, cfg *config,
 		return err
 	}
 
-	token, err := c.createHelper(ctx, t, rec.Name, now)
+	token, err := c.createHelper(ctx, t, rec, now)
 	if err != nil {
 		b.undo(ctx, s, cfg, key, rec, refused(err))
 
@@ -114,16 +114,18 @@ func (b *backend) addHelper(ctx context.Context, s logical.Storage, cfg *config,
 	return err
 }
 
-func (c *client) createHelper(ctx context.Context, t target, name string, now time.Time) (string, error) {
-	account, err := c.createAccount(ctx, t.Stack, name, "Admin")
+func (c *client) createHelper(ctx context.Context, t target, rec *cleanupRecord, now time.Time) (string, error) {
+	account, err := c.createAccount(ctx, t.Stack, rec.Name, "Admin")
 	if err != nil {
+		rec.nothing = refused(err)
+
 		return "", err
 	}
 
 	var value string
 
 	err = c.retryOn(ctx, http.StatusBadRequest, func() (err error) {
-		_, value, err = c.createToken(ctx, t, account.ID, name, helperLife, now)
+		_, value, err = c.createToken(ctx, t, account.ID, rec.Name, helperLife, now)
 
 		return err
 	})
