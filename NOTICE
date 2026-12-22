@@ -1,0 +1,10 @@
+openbao-plugin-secrets-grafana
+Copyright 2026 Rob Knight
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+The unknown-field check in fields.go is adapted from openbao-plugin-secrets-github
+(https://github.com/rknightion/openbao-plugin-secrets-github), which is licensed
+under the Apache License, Version 2.0 and is itself derived from
+vault-plugin-secrets-github (https://github.com/martinbaillie/vault-plugin-secrets-github),
+copyright its authors.

@@ -1,0 +1,28 @@
+# Compiled plugin binary
+/openbao-plugin-secrets-grafana
+/bin/
+
+# Go build/test artifacts
+*.test
+*.out
+
+# Build output for just image
+/dist/
+
+# Local test credentials (never commit real Grafana tokens)
+*.env
+grafana-test.env
+
+# OpenBao binaries downloaded by just test-integration
+/.tools/
+
+# Local Codex workspace
+codex/
+
+# Hub-injected documentation build files (m7kni-net-site)
+zensical.toml
+docs/overrides/
+docs/stylesheets/
+docs/javascripts/
+docs/fonts/
+docs/assets/
