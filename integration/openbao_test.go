@@ -47,6 +47,9 @@ func requireEnv(t *testing.T, name string) string {
 type grafana struct {
 	*testing.T
 	url, password string
+	// tokenSeconds is the lifetime of the tokens that account makes. 0 is no
+	// expiry.
+	tokenSeconds int
 }
 
 // call sends a request as the admin, or with a token if one is given.
@@ -116,7 +119,7 @@ func (g grafana) account(name, role string) (int, string) {
 		}
 	})
 
-	if status := g.call("", "POST", path+"/tokens", map[string]any{"name": name + "-token"}, &token); status != http.StatusOK && status != http.StatusCreated {
+	if status := g.call("", "POST", path+"/tokens", map[string]any{"name": name + "-token", "secondsToLive": g.tokenSeconds}, &token); status != http.StatusOK && status != http.StatusCreated {
 		g.Fatalf("creating a token for %s: HTTP %d", name, status)
 	}
 
@@ -437,4 +440,57 @@ func TestPlugin(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestLifetimeLimit uses a Grafana that refuses tokens without an expiry.
+func TestLifetimeLimit(t *testing.T) {
+	g := grafana{
+		T: t, url: strings.TrimRight(requireEnv(t, "GRAFANA_LIMITED_URL"), "/"), password: requireEnv(t, "GRAFANA_ADMIN_PASSWORD"),
+		tokenSeconds: 240,
+	}
+	bao := startBao(t).Logical()
+	accountID, parent := g.account("limited", "Admin")
+
+	config := map[string]any{"url": g.url, "token": parent, "parent_identity": "limited", "parent_token_name": "limited-token"}
+	if _, err := bao.Write("grafana/config", config); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := bao.Write("grafana/config/rotate-root", nil); err == nil || !strings.Contains(err.Error(), "set or lower parent_ttl") {
+		t.Fatalf("got %v, want a hint about parent_ttl", err)
+	}
+
+	// The parent has four minutes to live, so the schedule must replace it
+	// after two, not after an hour.
+	schedule := map[string]any{"rotation_period": "1h", "parent_ttl": "12h"}
+	if _, err := bao.Write("grafana/config", schedule); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := bao.Write("grafana/role/r", map[string]any{"basic_role": "Viewer", "ttl": "15m"}); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, 230*time.Second, "the schedule replaced the parent", func() bool {
+		secret, err := bao.Read("grafana/config")
+
+		return err == nil && secret.Data["parent_token_name"] != "limited-token"
+	})
+
+	if !g.works(parent) {
+		t.Error("the old parent has no grace period")
+	}
+
+	secret, err := bao.Read("grafana/creds/r")
+	if err != nil || !g.works(secret.Data["token"].(string)) {
+		t.Fatalf("the new parent cannot issue: %v", err)
+	}
+
+	if _, err := bao.Write("grafana/config/rotate-root", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if names := g.tokenNames(accountID); len(names) != 1 || g.works(parent) {
+		t.Errorf("tokens left: %v", names)
+	}
 }

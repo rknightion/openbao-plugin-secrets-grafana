@@ -2,6 +2,7 @@ package grafanasecrets
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -38,6 +39,12 @@ func knownFieldsOnly(next framework.OperationFunc) framework.OperationFunc {
 
 func badRequest(format string, args ...any) error {
 	return logical.CodedError(http.StatusBadRequest, fmt.Sprintf(format, args...))
+}
+
+func isBadRequest(err error) bool {
+	var coded logical.HTTPCodedError
+
+	return errors.As(err, &coded) && coded.Code() == http.StatusBadRequest
 }
 
 // sentFields returns which of the names the request holds.

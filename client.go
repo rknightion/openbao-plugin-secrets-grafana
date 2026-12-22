@@ -41,6 +41,19 @@ type object struct {
 	Name string
 	// Disabled identities still get tokens, but Grafana refuses to accept them.
 	Disabled bool
+	// Expires is in Unix seconds. 0 means never.
+	Expires int64
+}
+
+// unixTime reads a time from Grafana. One it cannot read counts as none, because
+// cleaning up uses the same lists and must not fail over it.
+func unixTime(value string) int64 {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return 0
+	}
+
+	return parsed.Unix()
 }
 
 // policySpec is what a new access policy may do.
@@ -400,10 +413,11 @@ type numbered struct {
 	Name       string `json:"name"`
 	Key        string `json:"key"`
 	IsDisabled bool   `json:"isDisabled"`
+	Expiration string `json:"expiration"`
 }
 
 func (n numbered) object() *object {
-	return &object{ID: strconv.FormatInt(n.ID, 10), Name: n.Name, Disabled: n.IsDisabled}
+	return &object{ID: strconv.FormatInt(n.ID, 10), Name: n.Name, Disabled: n.IsDisabled, Expires: unixTime(n.Expiration)}
 }
 
 func (c *client) findAccount(ctx context.Context, stack, name string) (*object, error) {
@@ -491,10 +505,11 @@ func (c *client) createAccountToken(ctx context.Context, stack, accountID, name 
 // Access policies.
 
 type identified struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Token  string `json:"token"`
-	Status string `json:"status"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Token     string `json:"token"`
+	Status    string `json:"status"`
+	ExpiresAt string `json:"expiresAt"`
 }
 
 func regionQuery(region string) url.Values {
@@ -546,7 +561,9 @@ func (c *client) listCloud(ctx context.Context, operation, path string, query ur
 		}
 
 		for _, item := range out.Items {
-			objects = append(objects, object{ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive"})
+			objects = append(objects, object{
+				ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive", Expires: unixTime(item.ExpiresAt),
+			})
 		}
 
 		next := out.Metadata.Pagination

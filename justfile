@@ -115,14 +115,21 @@ test-integration bao_version=bao_version grafana_version=grafana_version:
         chmod +x "$bao_bin"
     fi
     password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-    container=$(GF_SECURITY_ADMIN_PASSWORD="$password" docker run --rm -d -p 127.0.0.1::3000 \
-        -e GF_SECURITY_ADMIN_PASSWORD -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
-        "grafana/grafana:{{ grafana_version }}")
-    trap 'docker stop "$container" >/dev/null' EXIT
-    grafana_url="http://$(docker port "$container" 3000/tcp | head -n1)"
-    curl --retry 60 --retry-delay 1 --retry-all-errors -fsS -o /dev/null "$grafana_url/api/health" 2>/dev/null
-    BAO_BIN="$bao_bin" GRAFANA_URL="$grafana_url" GRAFANA_ADMIN_PASSWORD="$password" \
-        go test -tags integration -count=1 -timeout 10m -v ./integration
+    containers=()
+    trap 'docker stop "${containers[@]}" >/dev/null' EXIT
+    # The second one refuses tokens that live longer than a day.
+    urls=()
+    for limit in -1 1; do
+        container=$(GF_SECURITY_ADMIN_PASSWORD="$password" docker run --rm -d -p 127.0.0.1::3000 \
+            -e GF_SECURITY_ADMIN_PASSWORD -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
+            -e GF_SERVICE_ACCOUNTS_TOKEN_EXPIRATION_DAY_LIMIT="$limit" "grafana/grafana:{{ grafana_version }}")
+        containers+=("$container")
+        url="http://$(docker port "$container" 3000/tcp | head -n1)"
+        curl --retry 60 --retry-delay 1 --retry-all-errors -fsS -o /dev/null "$url/api/health" 2>/dev/null
+        urls+=("$url")
+    done
+    BAO_BIN="$bao_bin" GRAFANA_URL="${urls[0]}" GRAFANA_LIMITED_URL="${urls[1]}" GRAFANA_ADMIN_PASSWORD="$password" \
+        go test -tags integration -count=1 -timeout 15m -v ./integration
 
 # run the full local pull-request gate
 [group('check')]

@@ -17,8 +17,7 @@ const parentValue = "parent-credential-value"
 
 type fakeToken struct {
 	ID, Name, Value string
-	Lifetime        time.Duration // service account tokens
-	ExpiresAt       string        // access policy tokens
+	Expires         time.Time // zero for never
 }
 
 type fakeIdentity struct {
@@ -35,6 +34,7 @@ type fakeGrafana struct {
 	*httptest.Server
 
 	mu     sync.Mutex
+	now    func() time.Time
 	places map[string][]*fakeIdentity
 	nextID int
 	calls  []string
@@ -46,6 +46,8 @@ type fakeGrafana struct {
 	pending []func()
 	// fresh makes this many token creates answer 400 first.
 	fresh int
+	// slow runs while a token is being created.
+	slow func()
 	// pageSize caps every page.
 	pageSize int
 	// cutShort ends every search early while still saying that there is more.
@@ -56,6 +58,7 @@ func newFake(t *testing.T) *fakeGrafana {
 	t.Helper()
 
 	f := &fakeGrafana{
+		now:      time.Now,
 		places:   map[string][]*fakeIdentity{},
 		nextID:   100,
 		status:   map[string]int{},
@@ -128,7 +131,7 @@ func (f *fakeGrafana) known(value string) bool {
 	for _, identities := range f.places {
 		for _, identity := range identities {
 			for _, token := range identity.Tokens {
-				if token.Value == value {
+				if token.Value == value && (token.Expires.IsZero() || f.now().Before(token.Expires)) {
 					return true
 				}
 			}
@@ -269,6 +272,9 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 		Name       string `json:"name"`
 		IsDisabled bool   `json:"isDisabled"`
 		Status     string `json:"status,omitempty"`
+		// One of these for each kind of token, null for no expiry.
+		Expiration *string `json:"expiration"`
+		ExpiresAt  *string `json:"expiresAt"`
 	}
 
 	items := []item{}
@@ -299,6 +305,15 @@ func (f *fakeGrafana) list(w http.ResponseWriter, r *http.Request, call fakeCall
 		if identity != nil {
 			for _, token := range identity.Tokens {
 				add(token.ID, token.Name, false)
+
+				if last := &items[len(items)-1]; !token.Expires.IsZero() {
+					expiry := token.Expires.UTC().Format(time.RFC3339)
+					if call.policy {
+						last.ExpiresAt = &expiry
+					} else {
+						last.Expiration = &expiry
+					}
+				}
 			}
 		}
 
@@ -389,11 +404,18 @@ func (f *fakeGrafana) create(w http.ResponseWriter, r *http.Request, call fakeCa
 		}
 
 		token := &fakeToken{ID: id, Name: name, Value: fmt.Sprintf("value-of-%s-%s", name, id)}
-		if seconds, ok := body["secondsToLive"].(float64); ok {
-			token.Lifetime = time.Duration(seconds) * time.Second
+		if seconds, _ := body["secondsToLive"].(float64); seconds > 0 {
+			token.Expires = f.now().Add(time.Duration(seconds) * time.Second)
 		}
 
-		token.ExpiresAt, _ = body["expiresAt"].(string)
+		if at, ok := body["expiresAt"].(string); ok {
+			token.Expires, _ = time.Parse(time.RFC3339, at)
+		}
+
+		if f.slow != nil {
+			f.slow()
+		}
+
 		answer = map[string]any{"id": f.nextID, "name": name, "key": token.Value, "token": token.Value}
 		apply = func() { identity.Tokens = append(identity.Tokens, token) }
 	}

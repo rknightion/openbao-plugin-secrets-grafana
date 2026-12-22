@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
 	"github.com/openbao/openbao/sdk/v2/logical"
@@ -21,6 +22,8 @@ const (
 
 	tls12 = "1.2"
 	tls13 = "1.3"
+
+	shortestRotation = 3600
 )
 
 // slugPattern fits stack and region slugs, which go into URLs.
@@ -36,6 +39,14 @@ type config struct {
 	ParentIdentity  string    `json:"parent_identity,omitempty"`
 	ParentTokenName string    `json:"parent_token_name,omitempty"`
 	Retiring        *retiring `json:"retiring,omitempty"`
+
+	// All in seconds. The last two are Unix times, and 0 means none.
+	RotationPeriod     int64 `json:"rotation_period,omitempty"`
+	ParentTTL          int64 `json:"parent_ttl,omitempty"`
+	RotationClockStart int64 `json:"rotation_clock_start,omitempty"`
+	ParentExpiresAt    int64 `json:"parent_expires_at,omitempty"`
+	// ExpiryChecked tells an expiry of 0 from one that nobody has looked up.
+	ExpiryChecked bool `json:"expiry_checked,omitempty"`
 }
 
 // retiring is a parent token that rotation replaced and still has to delete.
@@ -43,6 +54,8 @@ type retiring struct {
 	TokenName  string `json:"token_name"`
 	IdentityID string `json:"identity_id"`
 	Region     string `json:"region,omitempty"`
+	// DeleteAfter gives requests that already read the old token time to end.
+	DeleteAfter int64 `json:"delete_after,omitempty"`
 }
 
 // parentTarget says where the parent token itself lives.
@@ -122,10 +135,18 @@ func (b *backend) pathConfig() *framework.Path {
 				Type:        framework.TypeString,
 				Description: "Name of the parent token itself. Needed for config/rotate-root, which deletes that token.",
 			},
+			"rotation_period": {
+				Type:        framework.TypeDurationSecond,
+				Description: "Replace the parent token when it has been in use this long. 0 (default) turns this off. At least one hour. Needs parent_identity and parent_token_name.",
+			},
+			"parent_ttl": {
+				Type:        framework.TypeDurationSecond,
+				Description: "Expiry of parent tokens that the engine creates. 0 (default) means none. At least one hour, and at least twice rotation_period. For a Grafana that limits token lifetimes.",
+			},
 			"verify_connection": {
 				Type:        framework.TypeBool,
 				Default:     true,
-				Description: "Try the credential before storing it.",
+				Description: "Try the credential, and look up parent_token_name, before storing them.",
 			},
 		},
 		Operations: map[logical.Operation]framework.OperationHandler{
@@ -152,6 +173,17 @@ func (b *backend) configRead(ctx context.Context, req *logical.Request, _ *frame
 		"tls_min_version":   cfg.TLSMinVersion,
 		"parent_identity":   cfg.ParentIdentity,
 		"parent_token_name": cfg.ParentTokenName,
+		"rotation_period":   cfg.RotationPeriod,
+		"parent_ttl":        cfg.ParentTTL,
+	}
+
+	for name, at := range map[string]int64{
+		"rotation_clock_start": cfg.RotationClockStart,
+		"parent_expires_at":    cfg.ParentExpiresAt,
+	} {
+		if at != 0 {
+			data[name] = timestamp(at)
+		}
 	}
 
 	if cfg.Mode == modeCloud {
@@ -181,7 +213,7 @@ func (b *backend) configWrite(ctx context.Context, req *logical.Request, d *fram
 		return nil, err
 	}
 
-	cfg, warnings, err := mergeConfig(old, d)
+	cfg, warnings, err := mergeConfig(old, d, b.now())
 	if err != nil {
 		return nil, err
 	}
@@ -195,10 +227,27 @@ func (b *backend) configWrite(ctx context.Context, req *logical.Request, d *fram
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
+
+		if cfg.namesParent() {
+			err := b.checkParentToken(ctx, cfg)
+
+			switch {
+			case isBadRequest(err):
+				return nil, err
+			case err != nil:
+				warnings = append(warnings, "parent_identity and parent_token_name were not checked: "+err.Error())
+			}
+		}
 	}
 
 	if err := putJSON(ctx, req.Storage, configKey, cfg); err != nil {
 		return nil, err
+	}
+
+	b.rotateAfter = time.Time{}
+
+	if _, sent := d.GetOk("token"); sent || cfg.rotatesUnlike(old) {
+		warnings = append(warnings, cfg.rotationWarnings()...)
 	}
 
 	return withWarnings(nil, warnings), nil
@@ -220,7 +269,7 @@ func withWarnings(resp *logical.Response, warnings []string) *logical.Response {
 	return resp
 }
 
-func mergeConfig(old *config, d *framework.FieldData) (*config, []string, error) {
+func mergeConfig(old *config, d *framework.FieldData, now time.Time) (*config, []string, error) {
 	var warnings []string
 
 	cfg := &config{Mode: modeGrafana, TLSMinVersion: tls13}
@@ -262,6 +311,8 @@ func mergeConfig(old *config, d *framework.FieldData) (*config, []string, error)
 	if strings.HasPrefix(cfg.URL, "http://") {
 		warnings = append(warnings, "url uses plain http, so the parent credential and every issued token cross the network unencrypted")
 	}
+
+	_, newToken := d.GetOk("token")
 
 	if v, ok := d.GetOk("token"); ok {
 		cfg.Token = strings.TrimSpace(v.(string))
@@ -313,6 +364,14 @@ func mergeConfig(old *config, d *framework.FieldData) (*config, []string, error)
 
 	if v, ok := d.GetOk("parent_token_name"); ok {
 		cfg.ParentTokenName = v.(string)
+
+		if !newToken && cfg.Retiring != nil && cfg.ParentTokenName == cfg.Retiring.TokenName {
+			return nil, nil, badRequest("parent_token_name: rotation has replaced %q with %q; leave parent_token_name out", cfg.ParentTokenName, old.ParentTokenName)
+		}
+	}
+
+	if err := cfg.mergeRotation(old, d, newToken, now); err != nil {
+		return nil, nil, err
 	}
 
 	if old != nil && cfg.URL != old.URL {
@@ -325,6 +384,72 @@ func mergeConfig(old *config, d *framework.FieldData) (*config, []string, error)
 	}
 
 	return cfg, warnings, nil
+}
+
+// mergeRotation reads the schedule and decides whether its clock starts again.
+func (c *config) mergeRotation(old *config, d *framework.FieldData, newToken bool, now time.Time) error {
+	for name, field := range map[string]*int64{"rotation_period": &c.RotationPeriod, "parent_ttl": &c.ParentTTL} {
+		if v, ok := d.GetOk(name); ok {
+			*field = int64(v.(int))
+		}
+
+		if *field != 0 && *field < shortestRotation {
+			return badRequest("%s must be 0 or at least one hour", name)
+		}
+	}
+
+	if c.ParentTTL != 0 && c.ParentTTL < 2*c.RotationPeriod {
+		return badRequest("parent_ttl must be at least twice rotation_period, to leave time to try again")
+	}
+
+	if c.RotationPeriod != 0 {
+		if err := readyToRotate(c); err != nil {
+			return err
+		}
+	}
+
+	newParent := newToken || old == nil || c.ParentIdentity != old.ParentIdentity || c.ParentTokenName != old.ParentTokenName
+	if newParent {
+		c.ParentExpiresAt = 0
+		c.ExpiryChecked = false
+	}
+
+	if newParent || c.RotationPeriod != 0 && old.RotationPeriod == 0 {
+		c.RotationClockStart = now.Unix()
+	}
+
+	return nil
+}
+
+func (c *config) namesParent() bool {
+	return c.ParentIdentity != "" && c.ParentTokenName != ""
+}
+
+// rotatesUnlike reports whether a write changed what rotation will do.
+func (c *config) rotatesUnlike(old *config) bool {
+	return old == nil || c.ParentIdentity != old.ParentIdentity || c.ParentTokenName != old.ParentTokenName ||
+		c.RotationPeriod != old.RotationPeriod || c.ParentTTL != old.ParentTTL
+}
+
+func (c *config) rotationWarnings() []string {
+	if due, ok := c.rotationDue(); ok {
+		return []string{"the token " + c.ParentTokenName + " of " + c.ParentIdentity + " will be replaced and deleted at " +
+			timestamp(due.Unix()) + "; make sure that it is the token in this config, because the engine cannot tell"}
+	}
+
+	if c.ParentExpiresAt != 0 {
+		return []string{"the parent token expires at " + timestamp(c.ParentExpiresAt) + " and nothing replaces it, because rotation_period is not set"}
+	}
+
+	if c.ParentTTL != 0 {
+		return []string{"config/rotate-root will create a parent token that expires, and nothing replaces it then, because rotation_period is not set"}
+	}
+
+	return nil
+}
+
+func timestamp(unix int64) string {
+	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
 }
 
 func normaliseURL(raw string) (string, error) {

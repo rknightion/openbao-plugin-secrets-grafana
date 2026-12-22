@@ -19,11 +19,18 @@ type metrics struct {
 	rotate   *prometheus.CounterVec
 	requests *prometheus.CounterVec
 	overdue  prometheus.Gauge
+	// These two have no labels. They are vectors so that they can be absent.
+	rotationDue  *prometheus.GaugeVec
+	parentExpiry *prometheus.GaugeVec
 }
 
 func newMetrics(version, commit string) *metrics {
 	counter := func(name, help string, labels ...string) *prometheus.CounterVec {
 		return prometheus.NewCounterVec(prometheus.CounterOpts{Name: metricPrefix + name, Help: help}, labels)
+	}
+
+	gauge := func(name, help string) *prometheus.GaugeVec {
+		return prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: metricPrefix + name, Help: help}, nil)
 	}
 
 	m := &metrics{
@@ -37,6 +44,8 @@ func newMetrics(version, commit string) *metrics {
 			Name: metricPrefix + "cleanup_overdue",
 			Help: "Cleanups that were due and still not done after the last periodic run.",
 		}),
+		rotationDue:  gauge("parent_rotation_due_timestamp_seconds", "When the parent token is due to be replaced. Absent without rotation_period."),
+		parentExpiry: gauge("parent_expiry_timestamp_seconds", "When the parent token expires. Absent if it does not, or if that is not known."),
 	}
 
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -45,9 +54,27 @@ func newMetrics(version, commit string) *metrics {
 	}, []string{"version", "revision"})
 	build.WithLabelValues(version, commit).Set(1)
 
-	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, build)
+	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, m.rotationDue, m.parentExpiry, build)
 
 	return m
+}
+
+// parent sets the gauges about the parent token. cfg may be nil.
+func (m *metrics) parent(cfg *config) {
+	m.rotationDue.Reset()
+	m.parentExpiry.Reset()
+
+	if cfg == nil {
+		return
+	}
+
+	if due, ok := cfg.rotationDue(); ok {
+		m.rotationDue.WithLabelValues().Set(float64(due.Unix()))
+	}
+
+	if cfg.ParentExpiresAt != 0 {
+		m.parentExpiry.WithLabelValues().Set(float64(cfg.ParentExpiresAt))
+	}
 }
 
 func (m *metrics) upstream(operation string, status int) {

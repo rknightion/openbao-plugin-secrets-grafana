@@ -27,6 +27,11 @@ func TestConfigRefuses(t *testing.T) {
 		"other scheme":      {map[string]any{"url": "ftp://grafana.example.com", "token": "x"}, "http or https"},
 		"region in grafana": {map[string]any{"url": "https://grafana.example.com", "token": "x", "region": "r"}, "only for cloud mode"},
 		"bad ca":            {map[string]any{"url": "https://grafana.example.com", "token": "x", "ca_cert": "x"}, "ca_cert"},
+		"short period":      {map[string]any{"url": "https://grafana.example.com", "token": "x", "rotation_period": "59m"}, "rotation_period must be 0 or at least one hour"},
+		"short parent ttl":  {map[string]any{"url": "https://grafana.example.com", "token": "x", "parent_ttl": "59m"}, "parent_ttl must be 0 or at least one hour"},
+		"no time to retry":  {map[string]any{"url": "https://grafana.example.com", "token": "x", "rotation_period": "2h", "parent_ttl": "3h"}, "at least twice"},
+		"nothing to rotate": {map[string]any{"url": "https://grafana.example.com", "token": "x", "rotation_period": "2h"}, "needs parent_identity"},
+		"no region":         {map[string]any{"mode": "cloud", "token": "x", "rotation_period": "2h", "parent_identity": "a", "parent_token_name": "b"}, "needs region"},
 		"old tls":           {map[string]any{"url": "https://grafana.example.com", "token": "x", "tls_min_version": "1.1"}, "tls_min_version"},
 	} {
 		t.Run(name, func(t *testing.T) { newMount(t).refuse("config", tc.data, tc.want) })
@@ -35,6 +40,7 @@ func TestConfigRefuses(t *testing.T) {
 
 func TestConfigMergesAndHidesTheToken(t *testing.T) {
 	m := newMount(t)
+	m.fake.seed("", "broker", &fakeToken{ID: "1", Name: "first"}, &fakeToken{ID: "2", Name: "second"})
 	resp := m.write("config", map[string]any{
 		"url": m.fake.URL + "/", "token": parentValue + "\n", "parent_identity": "broker", "parent_token_name": "first",
 	})

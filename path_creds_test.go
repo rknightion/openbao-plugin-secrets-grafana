@@ -94,8 +94,8 @@ func (m *mount) wantExpiry(place, owner string) {
 		}
 
 		token := identity.Tokens[0]
-		if token.Lifetime != 61*time.Minute && token.ExpiresAt != "2026-01-01T13:01:00Z" {
-			m.Errorf("expiry: %v %q", token.Lifetime, token.ExpiresAt)
+		if !token.Expires.Equal(m.clock.Add(61 * time.Minute)) {
+			m.Errorf("expiry: %v", token.Expires)
 		}
 	}
 }
@@ -127,7 +127,7 @@ func TestMountLimitCapsTheToken(t *testing.T) {
 		t.Errorf("lease: %v, %v", lease.Secret.TTL, lease.Secret.MaxTTL)
 	}
 
-	if got := m.fake.places[""][0].Tokens[0].Lifetime; got != 100*time.Hour+time.Minute {
+	if got := m.fake.places[""][0].Tokens[0].Expires.Sub(m.clock); got != 100*time.Hour+time.Minute {
 		t.Errorf("lifetime: %v", got)
 	}
 }
