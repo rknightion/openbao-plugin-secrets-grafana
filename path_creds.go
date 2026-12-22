@@ -218,6 +218,8 @@ func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRe
 		}
 
 		if err != nil {
+			rec.nothing = refused(err)
+
 			return nil, err
 		}
 
@@ -247,6 +249,9 @@ func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRe
 		err = makeToken()
 	}
 
+	// Without an identity of its own, the token was the only thing to create.
+	rec.nothing = rec.IdentityID != "" && refused(err)
+
 	if statusOf(err) == http.StatusBadRequest {
 		return nil, fmt.Errorf("%w; if Grafana limits token lifetimes, lower max_ttl", err)
 	}
@@ -265,7 +270,12 @@ func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 	defer cancel()
 
-	if cleanErr := b.cleanUp(ctx, cfg, rec); cleanErr != nil {
+	var cleanErr error
+	if !rec.nothing {
+		cleanErr = b.cleanUp(ctx, cfg, rec)
+	}
+
+	if cleanErr != nil {
 		b.Logger().Warn("could not clean up; will try again", "name", rec.Name, "error", cleanErr)
 
 		if err := b.queueNow(ctx, s, key, rec); err != nil {

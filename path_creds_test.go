@@ -400,3 +400,64 @@ func TestShorterTTL(t *testing.T) {
 		t.Errorf("lease of %v, at most %v", lease.Secret.TTL, lease.Secret.MaxTTL)
 	}
 }
+
+// While the parent is broken, every request fails. Grafana made nothing, so
+// there is nothing to clean up, and nothing that should be reported as left.
+func TestRefusedCreateLeavesNoCleanup(t *testing.T) {
+	policy := map[string]any{"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": orgRealm}
+	account := map[string]any{"basic_role": "Viewer", "stack": "example"}
+
+	for name, tc := range map[string]struct {
+		role    map[string]any
+		refused string
+	}{
+		"account":          {account, "POST identity"},
+		"policy":           {policy, "POST identity"},
+		"attached account": {map[string]any{"service_account": "ci", "stack": "example"}, "POST token"},
+		"helper":           {map[string]any{"basic_role": "None", "stack": "example", "teams": "CI"}, "POST identity"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t).cloud()
+			m.fake.seed("example", "ci")
+			m.write("role/r", tc.role)
+			m.fake.status[tc.refused] = http.StatusForbidden
+			m.fake.status["DELETE identity"] = http.StatusForbidden
+			m.fake.status["DELETE token"] = http.StatusForbidden
+
+			// Only the request itself fails, so listing for a cleanup would too.
+			m.fake.before = func() {
+				m.fake.set(func() {
+					if len(m.fake.calls) > 0 && strings.HasPrefix(m.fake.calls[len(m.fake.calls)-1], tc.refused) {
+						m.fake.status["GET identity"] = http.StatusForbidden
+						m.fake.status["GET token"] = http.StatusForbidden
+					}
+				})
+			}
+
+			if _, err := m.try(logical.ReadOperation, "creds/r", nil); err == nil {
+				t.Fatal("no error")
+			}
+
+			m.wantRecords(0)
+
+			if found := m.overdue(); len(found) != 0 {
+				t.Errorf("waiting cleanups: %v", found)
+			}
+		})
+	}
+
+	m, _ := rotatable(t, modeGrafana)
+	m.fake.status["POST token"] = http.StatusForbidden
+	calls := m.fake.callCount()
+
+	if _, err := m.try(logical.UpdateOperation, "config/rotate-root", nil); err == nil {
+		t.Fatal("no error")
+	}
+
+	m.wantRecords(0)
+
+	// Two to find the parent, and the one that was refused.
+	if got := m.fake.callCount() - calls; got != 3 {
+		t.Errorf("%d calls", got)
+	}
+}

@@ -104,6 +104,7 @@ func (b *backend) replaceParent(ctx context.Context, s logical.Storage, schedule
 
 	_, value, err := c.createToken(ctx, t, identityID, rec.Name, time.Duration(cfg.ParentTTL)*time.Second, now)
 	if err != nil {
+		rec.nothing = refused(err)
 		b.undo(ctx, s, cfg, key, rec, refused(err))
 
 		if statusOf(err) == http.StatusBadRequest {
