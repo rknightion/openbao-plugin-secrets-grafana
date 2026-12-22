@@ -34,5 +34,5 @@ A role does one of two things:
 - [Installation](installation.md)
 - [API reference](reference/api.md)
 - [Security and limits](security.md): what the parent credential can do, and what the engine cannot clean up
-- [Operations](operations.md): rotation, metrics and fixing problems
+- [Operations](operations.md): checking and rotating the parent, metrics, dashboard and alerts, and fixing problems
 - [Design](designs/grafana-secrets-engine.md): why it works this way

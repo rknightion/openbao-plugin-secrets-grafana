@@ -81,6 +81,7 @@ func (b *backend) revoke(ctx context.Context, req *logical.Request, _ *framework
 
 	err = b.cleanUp(ctx, cfg, rec)
 	b.metrics.revoke.WithLabelValues(rec.Type, outcome(err)).Inc()
+	b.health.noticed(err)
 
 	if err != nil {
 		// OpenBao gives up after a few attempts. The periodic task does not.

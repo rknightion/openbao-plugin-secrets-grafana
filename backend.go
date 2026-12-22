@@ -36,6 +36,8 @@ type backend struct {
 	cleanMu  sync.Mutex
 	attempts attempts
 
+	health health
+
 	transportMu  sync.Mutex
 	transport    *http.Transport
 	transportTLS tlsSettings
@@ -44,6 +46,8 @@ type backend struct {
 	now       func() time.Time
 	retryWait time.Duration
 	teamWait  time.Duration
+	// healthInterval is the time between checks of the parent. 0 is never.
+	healthInterval time.Duration
 }
 
 // NewFactory returns the factory that OpenBao calls for each mount.
@@ -60,13 +64,14 @@ func NewFactory(version, commit string) logical.Factory {
 
 func newBackend(version, commit string) *backend {
 	b := &backend{
-		version:   version,
-		commit:    commit,
-		metrics:   newMetrics(version, commit),
-		now:       time.Now,
-		retryWait: time.Second,
-		teamWait:  teamWait,
-		attempts:  attempts{byName: map[string]attempt{}},
+		version:        version,
+		commit:         commit,
+		metrics:        newMetrics(version, commit),
+		now:            time.Now,
+		retryWait:      time.Second,
+		teamWait:       teamWait,
+		healthInterval: healthInterval,
+		attempts:       attempts{byName: map[string]attempt{}},
 	}
 
 	b.Backend = &framework.Backend{
@@ -79,6 +84,7 @@ func newBackend(version, commit string) *backend {
 		},
 		Paths: []*framework.Path{
 			b.pathConfig(),
+			b.pathConfigCheck(),
 			b.pathRotateRoot(),
 			b.pathRoleList(),
 			b.pathRole(),

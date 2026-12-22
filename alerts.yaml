@@ -1,0 +1,53 @@
+# Alert rules for Prometheus, Mimir or Grafana Cloud. They expect one scrape job
+# for each mount. See docs/operations.md.
+groups:
+  - name: openbao-plugin-secrets-grafana
+    rules:
+      - alert: OpenBaoGrafanaParentNotUsable
+        expr: max by (job) (openbao_grafana_parent_usable) == 0
+        for: 25m
+        labels:
+          severity: critical
+        annotations:
+          summary: Grafana does not accept the parent credential of {{ $labels.job }}
+          description: The mount cannot issue or revoke anything. "bao read grafana/config/check" says why. Write a new token to config if the old one is gone.
+
+      - alert: OpenBaoGrafanaIssueFailing
+        expr: |
+          sum by (job) (increase(openbao_grafana_issue_total{outcome!="success"}[15m]))
+            / sum by (job) (increase(openbao_grafana_issue_total[15m])) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Most requests for Grafana credentials fail on {{ $labels.job }}
+          description: More than half of the requests in the last 15 minutes failed. The response to the caller holds Grafana's reason.
+
+      - alert: OpenBaoGrafanaCleanupOverdue
+        expr: max by (job) (openbao_grafana_cleanup_overdue) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value }} Grafana credentials of {{ $labels.job }} should be gone and are not'
+          description: They may still work. "bao list -detailed grafana/cleanup" shows each one and the last error.
+
+      - alert: OpenBaoGrafanaRotationLate
+        expr: time() - max by (job) (openbao_grafana_parent_rotation_due_timestamp_seconds) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The scheduled rotation of the parent credential of {{ $labels.job }} is failing
+          description: The old parent is still in use. The OpenBao log says why. The engine tries again every ten minutes.
+
+      - alert: OpenBaoGrafanaParentExpires
+        expr: |
+          max by (job) (openbao_grafana_parent_expiry_timestamp_seconds) - time() < 604800
+            unless on (job) openbao_grafana_parent_rotation_due_timestamp_seconds
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The parent credential of {{ $labels.job }} expires in {{ $value | humanizeDuration }}
+          description: No schedule replaces it. Run config/rotate-root, set rotation_period, or write a new token to config.

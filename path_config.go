@@ -2,7 +2,6 @@ package grafanasecrets
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -245,6 +244,7 @@ func (b *backend) configWrite(ctx context.Context, req *logical.Request, d *fram
 	}
 
 	b.rotateAfter = time.Time{}
+	b.health.checkSoon()
 
 	if _, sent := d.GetOk("token"); sent || cfg.rotatesUnlike(old) {
 		warnings = append(warnings, cfg.rotationWarnings()...)
@@ -469,26 +469,10 @@ func normaliseURL(raw string) (string, error) {
 
 // verify makes one read call with the parent credential.
 func (b *backend) verify(ctx context.Context, cfg *config) (string, error) {
-	t := cfg.parentTarget()
-	if cfg.Mode == modeCloud && cfg.Region == "" {
-		return "the credential was not checked, because region is not set", nil
-	}
-
-	c, err := b.newClient(cfg)
+	note, err := b.probe(ctx, cfg)
 	if err != nil {
-		return "", err
-	}
-
-	_, err = c.findIdentity(ctx, t, "openbao-connection-check")
-
-	switch {
-	case err == nil:
-		return "", nil
-	case statusOf(err) == http.StatusForbidden && cfg.Mode == modeCloud:
-		return "the credential works but cannot read access policies; it can only issue service account tokens", nil
-	case statusOf(err) == http.StatusForbidden:
-		return "the credential works but cannot read service accounts, so it cannot issue tokens", nil
-	default:
 		return "", badRequest("could not verify the connection (verify_connection=false skips this check): %s", err)
 	}
+
+	return note, nil
 }
