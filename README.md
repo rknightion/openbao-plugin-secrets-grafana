@@ -1,0 +1,48 @@
+# openbao-plugin-secrets-grafana - OpenBao secrets engine for Grafana
+
+[![CI](https://github.com/rknightion/openbao-plugin-secrets-grafana/actions/workflows/ci.yml/badge.svg)](https://github.com/rknightion/openbao-plugin-secrets-grafana/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+
+An [OpenBao](https://openbao.org) secrets engine that issues short-lived Grafana credentials and deletes them when their lease ends. It works with self-managed Grafana (OSS or Enterprise) and with Grafana Cloud.
+
+| | Service account tokens (`glsa_`) | Access policy tokens (`glc_`) |
+| --- | --- | --- |
+| Self-managed Grafana, or one Cloud stack | yes | |
+| Grafana Cloud organisation | yes, on any stack | yes |
+
+A role either issues tokens for a service account or access policy you already have, or creates one for each lease and deletes it afterwards.
+
+## Quick look
+
+```sh
+bao secrets enable -path=grafana openbao-plugin-secrets-grafana
+bao write grafana/config url=https://grafana.example.com token=@parent-token.txt
+bao write grafana/role/dashboards basic_role=Editor ttl=15m
+bao read grafana/creds/dashboards
+```
+
+## Documentation
+
+- [Installation](docs/installation.md)
+- [Quick start for self-managed Grafana](docs/quickstart-oss.md)
+- [Quick start for Grafana Cloud](docs/quickstart-cloud.md)
+- [API reference](docs/reference/api.md)
+- [Security and limits](docs/security.md)
+- [Operations](docs/operations.md)
+- [Design](docs/designs/grafana-secrets-engine.md)
+
+## Status
+
+Before v1.0.0 the API may change. Tested with OpenBao 2.7.3, Grafana OSS 13.4.1 and Grafana Cloud.
+
+## Development
+
+```sh
+just setup             # once: Go modules and pinned tools
+just check             # format, lint, vulnerability scan, unit tests
+just test-integration  # real OpenBao and Grafana OSS; needs Docker
+```
+
+## Licence
+
+[Apache-2.0](LICENSE). See [NOTICE](NOTICE). This project is not affiliated with Grafana Labs or the OpenBao project.

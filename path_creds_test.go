@@ -1,0 +1,323 @@
+package grafanasecrets
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openbao/openbao/sdk/v2/logical"
+)
+
+func TestIssueAndRevoke(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cloud    bool
+		place    string
+		existing string
+		role     map[string]any
+	}{
+		"attached account":          {false, "", "ci", map[string]any{"service_account": "ci"}},
+		"created account":           {false, "", "", map[string]any{"basic_role": "Editor"}},
+		"attached account on stack": {true, "example", "ci", map[string]any{"service_account": "ci", "stack": "example"}},
+		"created account on stack":  {true, "example", "", map[string]any{"basic_role": "Editor", "stack": "example"}},
+		"attached policy":           {true, place, "writer", map[string]any{"credential_type": "access_policy_token", "access_policy": "writer"}},
+		"created policy": {true, place, "", map[string]any{
+			"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": stackRealm, "allowed_subnets": "192.0.2.0/24",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t)
+			if tc.cloud {
+				m.cloud()
+			} else {
+				m.grafana()
+			}
+
+			// Names that only resemble the right one, over two pages.
+			m.fake.pageSize = 2
+			before := []string{"ci-other", "writer-other", "zz-ci", "zz-writer"}
+
+			for _, near := range before {
+				m.fake.seed(tc.place, near)
+			}
+
+			if tc.existing != "" {
+				m.fake.seed(tc.place, tc.existing)
+				before = append(before, tc.existing)
+			}
+
+			tc.role["ttl"], tc.role["max_ttl"] = "15m", "1h"
+			m.write("role/My.Role", tc.role)
+
+			lease := m.issue("My.Role")
+			if lease.Secret.TTL != 15*time.Minute || lease.Secret.MaxTTL != time.Hour {
+				t.Errorf("lease: %v, %v", lease.Secret.TTL, lease.Secret.MaxTTL)
+			}
+
+			name := lease.Data["token_name"].(string)
+			if !strings.HasPrefix(name, "obao-my-role-") {
+				t.Errorf("name: %s", name)
+			}
+
+			owner := tc.existing
+			if owner == "" {
+				owner = name
+			}
+
+			if !slices.Contains(m.fake.names(tc.place), owner+"/"+name) {
+				t.Fatalf("no token on %s: %v", owner, m.fake.names(tc.place))
+			}
+
+			m.wantExpiry(tc.place, owner)
+			m.wantRecords(1)
+
+			if _, err := m.revoke(lease); err != nil {
+				t.Fatal(err)
+			}
+
+			m.wantNames(tc.place, before...)
+			m.wantRecords(0)
+		})
+	}
+}
+
+// wantExpiry checks that the token ends one minute after its hour of max_ttl.
+func (m *mount) wantExpiry(place, owner string) {
+	m.Helper()
+
+	for _, identity := range m.fake.places[place] {
+		if identity.Name != owner {
+			continue
+		}
+
+		token := identity.Tokens[0]
+		if token.Lifetime != 61*time.Minute && token.ExpiresAt != "2026-01-01T13:01:00Z" {
+			m.Errorf("expiry: %v %q", token.Lifetime, token.ExpiresAt)
+		}
+	}
+}
+
+func TestCreatedPolicyHoldsTheRole(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/r", map[string]any{
+		"credential_type": "access_policy_token", "scopes": "metrics:write,logs:write",
+		"realms":          []any{map[string]any{"type": "stack", "identifier": "123456", "labelPolicies": []any{map[string]any{"selector": `{env="dev"}`}}}},
+		"allowed_subnets": "192.0.2.0/24",
+	})
+	m.issue("r")
+
+	body := m.fake.places[place][0].Body
+	realm := body["realms"].([]any)[0].(map[string]any)
+	subnets := body["conditions"].(map[string]any)["allowedSubnets"].([]any)
+
+	if len(body["scopes"].([]any)) != 2 || realm["identifier"] != "123456" || len(realm["labelPolicies"].([]any)) != 1 || subnets[0] != "192.0.2.0/24" {
+		t.Errorf("policy: %v", body)
+	}
+}
+
+func TestMountLimitCapsTheToken(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "200h", "max_ttl": "300h"})
+
+	lease := m.issue("r")
+	if lease.Secret.TTL != 100*time.Hour || lease.Secret.MaxTTL != 100*time.Hour {
+		t.Errorf("lease: %v, %v", lease.Secret.TTL, lease.Secret.MaxTTL)
+	}
+
+	if got := m.fake.places[""][0].Tokens[0].Lifetime; got != 100*time.Hour+time.Minute {
+		t.Errorf("lifetime: %v", got)
+	}
+}
+
+func TestRenewUsesTheIssuedTimes(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "15m", "max_ttl": "1h"})
+	lease := m.issue("r")
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "50h"})
+	calls := m.fake.callCount()
+
+	resp, err := m.b.HandleRequest(t.Context(), &logical.Request{Operation: logical.RenewOperation, Secret: lease.Secret, Storage: m.storage})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.Secret.TTL != 15*time.Minute || resp.Secret.MaxTTL != time.Hour || m.fake.callCount() != calls {
+		t.Errorf("renewed: %v, %v", resp.Secret.TTL, resp.Secret.MaxTTL)
+	}
+}
+
+func TestNoRecordNoCreate(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	calls := m.fake.callCount()
+	m.storage.refusePut = func(string) error { return logical.ErrReadOnly }
+
+	if _, err := m.try(logical.ReadOperation, "creds/r", nil); !errors.Is(err, logical.ErrReadOnly) {
+		t.Errorf("got %v, want ErrReadOnly so that OpenBao forwards the request", err)
+	}
+
+	if m.fake.callCount() != calls {
+		t.Error("called Grafana without a record")
+	}
+}
+
+func TestFailedIssue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		operation   string
+		status      int
+		wantCode    int
+		wantRecords int
+	}{
+		"account refused":      {"POST identity", 403, 502, 0},
+		"token refused":        {"POST token", 400, 502, 0},
+		"rate limited":         {"POST token", 429, 429, 0},
+		"token outcome unsure": {"POST token", 500, 502, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t).grafana()
+			m.write("role/r", map[string]any{"basic_role": "Viewer"})
+			m.fake.status[tc.operation] = tc.status
+
+			_, err := m.try(logical.ReadOperation, "creds/r", nil)
+
+			var coded logical.HTTPCodedError
+			if !errors.As(err, &coded) || coded.Code() != tc.wantCode {
+				t.Errorf("got %v, want HTTP %d", err, tc.wantCode)
+			}
+
+			m.wantNames("")
+			m.wantRecords(tc.wantRecords)
+		})
+	}
+}
+
+func TestCreateThatFinishesLate(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	m.fake.late["identity"] = true
+
+	if _, err := m.try(logical.ReadOperation, "creds/r", nil); err == nil {
+		t.Fatal("no error")
+	}
+
+	m.fake.finishLate()
+
+	if len(m.fake.names("")) != 1 {
+		t.Fatal("the late account is not there")
+	}
+
+	m.periodic()
+	m.wantRecords(1)
+
+	m.clock = m.clock.Add(67 * time.Minute)
+	m.periodic()
+	m.wantNames("")
+	m.wantRecords(0)
+}
+
+func TestFailureCleansUpAfterTheRequestEnded(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	m.fake.status["POST token"] = http.StatusForbidden
+	m.storage.refusePut = func(string) error {
+		time.AfterFunc(50*time.Millisecond, cancel)
+
+		return nil
+	}
+	m.b.retryWait = time.Second
+	m.fake.status["POST token"] = http.StatusBadRequest
+
+	_, err := m.b.HandleRequest(ctx, &logical.Request{Operation: logical.ReadOperation, Path: "creds/r", Storage: m.storage})
+	if err == nil {
+		t.Fatal("no error")
+	}
+
+	m.wantNames("")
+}
+
+func TestNewAccountRace(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	m.fake.fresh = 2
+	m.issue("r")
+}
+
+func TestAttachFollowsTheName(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"service_account": "ci"})
+
+	if _, err := m.try(logical.ReadOperation, "creds/r", nil); err == nil || !strings.Contains(err.Error(), `named "ci"`) {
+		t.Errorf("missing account: %v", err)
+	}
+
+	m.wantRecords(0)
+
+	account := m.fake.seed("", "ci")
+	renamed, rebuilt := m.issue("r"), m.issue("r")
+
+	account.Name = "renamed"
+
+	if _, err := m.revoke(renamed); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(account.Tokens) != 1 {
+		t.Errorf("tokens after revoking on a renamed account: %d", len(account.Tokens))
+	}
+
+	// Another account now has the ID.
+	account.Name = "somebody-else"
+	account.Tokens = []*fakeToken{{ID: "1", Name: "theirs", Value: "x"}}
+
+	if _, err := m.revoke(rebuilt); err != nil {
+		t.Fatal(err)
+	}
+
+	m.wantNames("", "somebody-else", "somebody-else/theirs")
+	m.wantRecords(0)
+}
+
+func TestRevokeWhenTheAccountIsGone(t *testing.T) {
+	m := newMount(t).grafana()
+	m.fake.seed("", "ci")
+	m.write("role/r", map[string]any{"service_account": "ci"})
+	lease := m.issue("r")
+	m.fake.places[""] = nil
+
+	// A 404 is not proof while the search does not work.
+	m.fake.status["GET identity"] = http.StatusNotFound
+
+	if _, err := m.revoke(lease); err == nil {
+		t.Fatal("took a 404 from a broken search as proof")
+	}
+
+	delete(m.fake.status, "GET identity")
+
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+
+	m.wantRecords(0)
+}
+
+func TestNothingLeaksTheToken(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	lease := m.issue("r")
+	value := lease.Data["token"].(string)
+
+	m.fake.status["GET identity"] = http.StatusInternalServerError
+	_, err := m.revoke(lease)
+	m.periodic()
+
+	for _, secret := range []string{value, parentValue} {
+		if strings.Contains(m.logs.String(), secret) || strings.Contains(err.Error(), secret) {
+			t.Error("a token reached a log or an error")
+		}
+	}
+}

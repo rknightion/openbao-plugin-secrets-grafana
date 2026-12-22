@@ -1,0 +1,79 @@
+---
+description: Issue short-lived Grafana Cloud access policy tokens and stack service account tokens with OpenBao.
+---
+
+# Quick start: Grafana Cloud
+
+## 1. Make the parent credential
+
+In the Grafana Cloud portal, go to **Security > Access Policies** and create an access policy named `openbao`.
+
+| To issue | Scopes the parent needs |
+| --- | --- |
+| Access policy tokens | `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete` |
+| Service account tokens | `stack-service-accounts:write` |
+
+Pick the smallest realm that works. A parent whose realm is one stack cannot create a policy for the whole organisation. A parent whose realm is the organisation can create any policy in it, **including one with scopes that the parent does not have**.
+
+Add a token to the policy named `openbao-parent`, with no expiry, and save the value in `parent-token.txt`. Note the policy's region, such as `prod-eu-west-2`.
+
+## 2. Configure the mount
+
+```sh
+bao write grafana/config \
+    mode=cloud \
+    region=prod-eu-west-2 \
+    token=@parent-token.txt \
+    parent_identity=openbao \
+    parent_token_name=openbao-parent
+bao write -f grafana/config/rotate-root
+rm parent-token.txt
+```
+
+The second command replaces the token with one that only OpenBao knows, and deletes the one you made. It needs the three `accesspolicies` scopes. Leave it out if the parent issues only service account tokens.
+
+## 3. Issue access policy tokens
+
+Create an access policy for each lease:
+
+```sh
+bao write grafana/role/collector \
+    credential_type=access_policy_token \
+    scopes=metrics:write,logs:write,traces:write \
+    realms='[{"type":"stack","identifier":"123456"}]' \
+    ttl=12h max_ttl=72h
+bao read grafana/creds/collector
+```
+
+`identifier` is the numeric ID of the stack, or of the organisation with `"type":"org"`. The portal shows both.
+
+Or add tokens to a policy you already have, which uses less of the [rate limit](security.md#the-cloud-rate-limit):
+
+```sh
+bao write grafana/role/collector \
+    credential_type=access_policy_token access_policy=collector-write ttl=12h max_ttl=72h
+```
+
+## 4. Issue service account tokens for a stack
+
+The parent needs no credential for the stack itself:
+
+```sh
+bao write grafana/role/dashboards stack=example basic_role=Editor ttl=15m
+bao read grafana/creds/dashboards
+```
+
+`stack` is the stack's slug: `example` for `example.grafana.net`. Use `service_account=<name>` in place of `basic_role` for a service account you already have.
+
+## Replace a long-lived token
+
+A collector needs its lease renewed, and a new token when the lease reaches `max_ttl`. OpenBao Agent does both. This template writes the token to a file:
+
+```hcl
+template {
+  contents    = "{{ with secret \"grafana/creds/collector\" }}{{ .Data.token }}{{ end }}"
+  destination = "/run/collector/grafana-token"
+}
+```
+
+A tool that reads `creds/` on a timer without renewing gets a new credential every time. That spends the rate limit and leaves each earlier credential alive until its lease ends.

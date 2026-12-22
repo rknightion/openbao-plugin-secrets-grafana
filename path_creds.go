@@ -1,0 +1,251 @@
+package grafanasecrets
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/openbao/openbao/sdk/v2/framework"
+	"github.com/openbao/openbao/sdk/v2/logical"
+)
+
+const (
+	issueTimeout = time.Minute
+	// undoTimeout is for cleaning up after a failed issue. It has its own time,
+	// because the request's may have run out.
+	undoTimeout = 30 * time.Second
+	// expiryMargin keeps a lease renewed to its limit from outlasting its token.
+	expiryMargin = time.Minute
+	// cleanupMargin is how long after a token expires the periodic task looks
+	// for what it left.
+	cleanupMargin = 5 * time.Minute
+)
+
+func (b *backend) pathCreds() *framework.Path {
+	return &framework.Path{
+		Pattern: "creds/" + framework.GenericNameRegex("name"),
+		Fields: map[string]*framework.FieldSchema{
+			"name": {Type: framework.TypeString, Description: "Name of the role."},
+		},
+		Operations: map[logical.Operation]framework.OperationHandler{
+			logical.ReadOperation: &framework.PathOperation{Callback: knownFieldsOnly(b.credsRead), ForwardPerformanceStandby: true},
+		},
+		HelpSynopsis: "Issue a credential for a role.",
+	}
+}
+
+// issued is a new credential and the identity it belongs to.
+type issued struct {
+	identityID string
+	token      *object
+	value      string
+}
+
+func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, issueTimeout)
+	defer cancel()
+
+	name := d.Get("name").(string)
+
+	cfg, err := getConfig(ctx, req.Storage)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg == nil {
+		return nil, errNoConfig()
+	}
+
+	r, err := getRole(ctx, req.Storage, name)
+	if err != nil {
+		return nil, err
+	}
+
+	if r == nil {
+		return nil, badRequest("unknown role %q", name)
+	}
+
+	t, err := r.target(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := b.issue(ctx, req.Storage, cfg, r, t, name)
+	b.metrics.issue.WithLabelValues(r.Type, outcome(err)).Inc()
+
+	return resp, codedError(err)
+}
+
+func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *role, t target, roleName string) (*logical.Response, error) {
+	c, err := b.newClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	rec := &cleanupRecord{Name: newName(roleName), URL: cfg.URL, target: t}
+
+	if existing := r.attached(); existing != "" {
+		identity, err := c.findIdentity(ctx, t, existing)
+		if err != nil {
+			return nil, err
+		}
+
+		if identity == nil {
+			return nil, badRequest("Grafana has no service account or access policy named %q", existing)
+		}
+
+		rec.IdentityID = identity.ID
+	}
+
+	mountMax := b.System().MaxLeaseTTL()
+	maxTTL := min(time.Duration(r.MaxTTL)*time.Second, mountMax)
+	ttl := min(time.Duration(r.TTL)*time.Second, maxTTL)
+	lifetime := maxTTL + expiryMargin
+
+	now := b.now()
+	expires := now.Add(lifetime)
+	rec.Due = expires.Add(cleanupMargin).Unix()
+
+	// Stored before anything exists in Grafana, so that nothing can be left
+	// there without a record of it.
+	key := rec.key()
+	if err := putJSON(ctx, s, key, rec); err != nil {
+		return nil, err
+	}
+
+	cred, err := b.create(ctx, c, r, rec, lifetime, now)
+	if err != nil {
+		b.undo(ctx, s, cfg, key, rec, err)
+
+		return nil, err
+	}
+
+	data := map[string]any{
+		"token":           cred.value,
+		"token_id":        cred.token.ID,
+		"token_name":      rec.Name,
+		"identity_id":     cred.identityID,
+		"credential_type": r.Type,
+		"expires_at":      expires.UTC().Format(time.RFC3339),
+	}
+
+	if t.Stack != "" {
+		data["stack"] = t.Stack
+	}
+
+	if t.Region != "" {
+		data["region"] = t.Region
+	}
+
+	resp := b.Secret(secretTokenType).Response(data, map[string]any{
+		"cleanup_key":     key,
+		"ttl_seconds":     int64(ttl / time.Second),
+		"max_ttl_seconds": int64(maxTTL / time.Second),
+	})
+	resp.Secret.TTL = ttl
+	resp.Secret.MaxTTL = maxTTL
+
+	b.Logger().Debug("issued a credential", "token_name", rec.Name, "token_id", cred.token.ID)
+
+	return resp, nil
+}
+
+func (b *backend) create(ctx context.Context, c *client, r *role, rec *cleanupRecord, lifetime time.Duration, now time.Time) (*issued, error) {
+	cred := &issued{identityID: rec.IdentityID}
+
+	if cred.identityID == "" {
+		var (
+			identity *object
+			err      error
+		)
+
+		if r.Type == typeAccessPolicy {
+			identity, err = c.createPolicy(ctx, rec.Region, rec.Name,
+				policySpec{Scopes: r.Scopes, Realms: r.Realms, AllowedSubnets: r.AllowedSubnets})
+		} else {
+			identity, err = c.createAccount(ctx, rec.Stack, rec.Name, r.BasicRole)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		cred.identityID = identity.ID
+	}
+
+	makeToken := func() (err error) {
+		cred.token, cred.value, err = c.createToken(ctx, rec.target, cred.identityID, rec.Name, lifetime, now)
+
+		return err
+	}
+
+	var err error
+	if r.Type == typeServiceAccount && rec.IdentityID == "" {
+		// Grafana can briefly answer 400 for an account it has just created.
+		err = c.retryOn(ctx, http.StatusBadRequest, makeToken)
+	} else {
+		err = makeToken()
+	}
+
+	if statusOf(err) == http.StatusBadRequest {
+		return nil, fmt.Errorf("%w; if Grafana limits token lifetimes, lower max_ttl", err)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return cred, nil
+}
+
+// undo removes whatever a failed issue or rotation created. If it is not sure
+// that nothing is left, the record stays for the periodic task.
+func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key string, rec *cleanupRecord, cause error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
+	defer cancel()
+
+	if err := b.cleanUp(ctx, cfg, rec); err != nil {
+		b.Logger().Warn("could not clean up after a failure; will try again", "name", rec.Name, "error", err)
+
+		if err := b.queueNow(ctx, s, key, rec); err != nil {
+			b.Logger().Warn("could not queue the cleanup; it stays for later", "name", rec.Name, "error", err)
+		}
+
+		return
+	}
+
+	if !refused(cause) {
+		// Grafana may still finish the call, so the periodic task looks again.
+		return
+	}
+
+	if err := forget(ctx, s, key, rec); err != nil {
+		b.Logger().Warn("could not delete a cleanup record; it does no harm", "name", rec.Name, "error", err)
+	}
+}
+
+// newName makes a unique name from the characters that access policies allow.
+func newName(roleName string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+
+		return '-'
+	}, strings.ToLower(roleName))
+
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+
+	random := make([]byte, 8)
+	_, _ = rand.Read(random) // never fails
+
+	suffix := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random))[:12]
+
+	return "obao-" + clean + "-" + suffix
+}

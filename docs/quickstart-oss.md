@@ -1,0 +1,73 @@
+---
+description: Issue short-lived service account tokens from self-managed Grafana with OpenBao.
+---
+
+# Quick start: self-managed Grafana
+
+This also works for a single Grafana Cloud stack. Use the stack's own address, such as `https://example.grafana.net`.
+
+## 1. Make the parent credential
+
+In Grafana, go to **Administration > Users and access > Service accounts**. Add a service account named `openbao` with the **Admin** role. Add a token to it named `openbao-parent`, with no expiry, and save the value in `parent-token.txt`.
+
+## 2. Configure the mount
+
+```sh
+bao write grafana/config \
+    url=https://grafana.example.com \
+    token=@parent-token.txt \
+    parent_identity=openbao \
+    parent_token_name=openbao-parent
+bao write -f grafana/config/rotate-root
+rm parent-token.txt
+```
+
+The first command checks the token against Grafana before it stores it. The second replaces the token with one that only OpenBao knows, and deletes the one you made.
+
+## 3. Issue tokens for a service account you have
+
+```sh
+bao write grafana/role/ci service_account=ci-deployer ttl=15m max_ttl=1h
+bao read grafana/creds/ci
+```
+
+```text
+Key                Value
+---                -----
+lease_id           grafana/creds/ci/...
+lease_duration     15m
+lease_renewable    true
+credential_type    service_account_token
+expires_at         2026-01-01T13:01:00Z
+identity_id        12
+token              glsa_...
+token_id           34
+token_name         obao-ci-...
+```
+
+## 4. Or create a service account for each lease
+
+```sh
+bao write grafana/role/dashboards basic_role=Editor ttl=15m
+bao read grafana/creds/dashboards
+```
+
+`basic_role` is `None`, `Viewer`, `Editor` or `Admin`.
+
+## 5. End a lease
+
+```sh
+bao lease revoke <lease_id>
+```
+
+The token stops working at once.
+
+## 6. Let a caller use a role
+
+```hcl
+path "grafana/creds/ci" {
+  capabilities = ["read"]
+}
+```
+
+Read [Security and limits](security.md) before you let anybody write `grafana/role/*`.
