@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.0...v0.1.1) (2026-12-22)
+
+
+### Features
+
+* check the parent credential, and ship a dashboard and alert rules ([#24](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/24)) ([6a05249](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/6a05249b573a9c49dd3c14e672136a93d1470b9b))
+* give created service accounts existing RBAC roles and teams ([#21](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/21)) ([69fffc4](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/69fffc440bd1a5c96ae25a4d76d25dde6e469133))
+* list and retry waiting cleanups ([#19](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/19)) ([6362653](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/6362653f57c4dc3c3eaae5bfb3bbf2befe34d740))
+* rotate the parent credential on a schedule ([#17](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/17)) ([08d49c0](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/08d49c00b0828b73afd58ed6e237634ee90403a4))
+* shorter ttl on request, addresses with credentials, and stack slugs in realms ([#22](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/22)) ([06e1101](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/06e1101785b66f159be20fdb63bf7ba7d17dc3e3))
+
+
+### Bug Fixes
+
+* keep no cleanup for something that Grafana refused to create ([#23](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/23)) ([45d5f70](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/45d5f70981ecbad59a953ff6ffa7d3bfc7525438))
+
 ## 0.1.0 (2026-12-22)
 
 
