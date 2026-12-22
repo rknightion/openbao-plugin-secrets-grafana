@@ -1,11 +1,16 @@
 ---
 description: The design of openbao-plugin-secrets-grafana, with its reasons and rejected alternatives.
+kind: design
+reader: contributor
+design_status: built
 ---
 
 # OpenBao secrets engine for Grafana
 
+This page records the design of the engine. For how it works today, see [Security and limits](../security.md) and the [API reference](../reference/api.md).
+
 *   **Author:** Rob Knight
-*   **Status:** Approved by a non-interactive EGM design review
+*   **Review:** Approved by a non-interactive EGM design review
 *   **Date:** 2026-12-22
 
 ## Overview

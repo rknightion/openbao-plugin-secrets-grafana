@@ -1,11 +1,16 @@
 ---
 description: The design of scheduled rotation of the parent credential in openbao-plugin-secrets-grafana.
+kind: design
+reader: contributor
+design_status: built
 ---
 
 # Scheduled rotation of the parent credential
 
+This page records a design. For how scheduled rotation works today, see [Rotate the parent on a schedule](../operations.md#on-a-schedule).
+
 *   **Author:** Rob Knight
-*   **Status:** Approved by a non-interactive EGM design review
+*   **Review:** Approved by a non-interactive EGM design review
 *   **Date:** 2026-12-22
 
 ## Overview

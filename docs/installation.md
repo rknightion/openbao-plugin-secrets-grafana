@@ -1,5 +1,7 @@
 ---
 description: Install openbao-plugin-secrets-grafana from its OCI image or a release binary and enable the secrets engine.
+kind: guide
+reader: operator
 ---
 
 # Installation

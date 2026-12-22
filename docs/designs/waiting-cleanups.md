@@ -1,11 +1,16 @@
 ---
 description: The design of listing and retrying waiting cleanups in openbao-plugin-secrets-grafana.
+kind: design
+reader: contributor
+design_status: built
 ---
 
 # See and retry waiting cleanups
 
+This page records a design. For how to see and retry cleanups today, see [Credentials that could not be deleted](../operations.md#credentials-that-could-not-be-deleted).
+
 *   **Author:** Rob Knight
-*   **Status:** Approved by a non-interactive EGM design review
+*   **Review:** Approved by a non-interactive EGM design review
 *   **Date:** 2026-12-22
 
 ## Overview

@@ -1,5 +1,7 @@
 ---
 description: Issue short-lived Grafana Cloud access policy tokens and stack service account tokens with OpenBao.
+kind: guide
+reader: operator
 ---
 
 # Quick start: Grafana Cloud

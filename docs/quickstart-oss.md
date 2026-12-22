@@ -1,5 +1,7 @@
 ---
 description: Issue short-lived service account tokens from self-managed Grafana with OpenBao.
+kind: guide
+reader: operator
 ---
 
 # Quick start: self-managed Grafana
