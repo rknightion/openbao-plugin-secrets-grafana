@@ -98,6 +98,10 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 			return nil, badRequest("Grafana has no service account or access policy named %q", existing)
 		}
 
+		if identity.Disabled {
+			return nil, badRequest("%q is disabled in Grafana, so its tokens would not work; enable it there first", existing)
+		}
+
 		rec.IdentityID = identity.ID
 	}
 

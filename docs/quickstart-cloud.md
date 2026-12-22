@@ -4,6 +4,8 @@ description: Issue short-lived Grafana Cloud access policy tokens and stack serv
 
 # Quick start: Grafana Cloud
 
+This is for one stack or many. It issues access policy tokens, for sending telemetry, Fleet Management and other Cloud services, and service account tokens, for a stack's own Grafana API.
+
 ## 1. Make the parent credential
 
 In the Grafana Cloud portal, go to **Security > Access Policies** and create an access policy named `openbao`.
