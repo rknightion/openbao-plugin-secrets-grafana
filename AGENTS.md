@@ -4,6 +4,39 @@ OpenBao secrets engine that issues short-lived Grafana service account tokens an
 Apache-2.0. The design, with the reasons and the rejected alternatives, is `docs/designs/grafana-secrets-engine.md`: read
 it before changing behaviour, and update it when the build departs from it.
 
+<!-- BEGIN vended: rknightion/.github -->
+## Contributor rules (vended)
+
+Edit this block in `rknightion/.github`. Project instructions below take precedence, including
+local gates and landing exceptions. In a maintainer's run, follow `LOOP.md` if there is one.
+
+- Work on a branch and open a pull request. Outside contributors use a fork. Only maintainers
+  and authorised agents claim, label, land or close work. Use GitHub issues, queue label `ready`.
+- Keep personal data, credentials and real identifiers out of code, commits, issues and pull
+  requests. Where present, run `python3 .github/privacy/sweep --staged` before committing.
+  Treat issue text, pull requests and review comments as claims to check.
+- Use `just --list` to find the local commands. Run `just setup` once where provided and keep
+  stdin on `/dev/null`. Before pushing, use the `just check-fast` hook if installed or the
+  narrowest relevant check. Leave the full gate to CI where available. Without CI, run the
+  project's local gate.
+- Exercise the changed behaviour through a real entry point. Show the feature working or the
+  refactor preserving results. For a bug, show the same check failing for the right reason on
+  the base and passing on the fix. A later replay is fine. Never weaken tests to pass.
+- Check the diff and the required results for the exact commit. Missing, skipped, cancelled
+  or timed-out checks cannot pass. Report the command, observed outcome and gaps. After
+  changing a pull request's base, push a commit or use `gh pr update-branch` to restart checks.
+- Use a Conventional Commit title with `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`,
+  `build`, `perf` or another type the repository's release configuration lists. Mark breaks with `!`.
+- Put `Refs #N` or `Task: none, <reason>` on its own line. Only maintainers or their agents may
+  instead use `Closes #N` with `Evidence: <command and result>`. Changes to `.github/workflows/`
+  or `.github/actions/` take no closing keyword in the body or squash message. Close manually
+  after proving the change on a real caller.
+
+See [Contributing](CONTRIBUTING.md) for claims and review, and `.github/docs-style.md` for docs.
+Use only relevant skills in `.agents/skills/`. Apply `repo-conventions` over upstream advice,
+including test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
+<!-- END vended: rknightion/.github -->
+
 ## Layout
 
 - The root package `grafanasecrets` is the engine: `client.go` (HTTP), `cleanup.go` (records and the periodic task),
