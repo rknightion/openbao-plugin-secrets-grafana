@@ -40,7 +40,7 @@ Read. Tries the parent credential in Grafana now, and fails if it is not usable.
 
 | Field | Meaning |
 | --- | --- |
-| `usable` | Always `true`; otherwise the request fails with the reason |
+| `usable` | Always `true`: Grafana accepts the parent. Otherwise the request fails with the reason. This does not check every permission |
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `rotation_due` | When the engine will replace it, with `rotation_period` |
 

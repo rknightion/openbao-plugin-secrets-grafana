@@ -112,3 +112,16 @@ func TestPeriodicCheck(t *testing.T) {
 		t.Error("the gauge outlives the config")
 	}
 }
+
+// The warning must not promise a permission that nothing checked.
+func TestCheckWithoutPolicyAccess(t *testing.T) {
+	m := newMount(t).cloud()
+	m.fake.status["GET identity"] = http.StatusForbidden
+
+	warnings := strings.Join(m.do(logical.ReadOperation, "config/check", nil).Warnings, "\n")
+	for _, want := range []string{"cannot issue access policy tokens", "was not checked"} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("got %q, want it to mention %q", warnings, want)
+		}
+	}
+}
