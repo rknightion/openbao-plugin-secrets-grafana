@@ -81,6 +81,15 @@ A role with `teams` takes about six seconds longer to issue, because Grafana app
 
 For these roles, OpenBao must be able to reach the stack's own address. The engine makes an Admin service account there for each request, assigns the teams and RBAC roles with it, and deletes it, normally within a few seconds. Its name starts with `obao_helper-`, in case you have an alert on new Admin accounts.
 
+## Use it in a CI job
+
+OpenBao revokes a lease when the OpenBao token that asked for it ends, and Grafana then refuses the credential. So the login role of a CI job needs:
+
+- `token_num_uses=0`. With a limit, the last use ends the token, and the Grafana credential with it.
+- `token_ttl` at least as long as the job.
+
+Revoke the OpenBao token in the last step, also after a failure: `bao token revoke -self`. That deletes the credential in Grafana at once.
+
 ## Replace a long-lived token
 
 A collector needs its lease renewed, and a new token when the lease reaches `max_ttl`. OpenBao Agent does both. This template writes the token to a file:

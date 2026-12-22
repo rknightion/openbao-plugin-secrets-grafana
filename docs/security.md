@@ -79,6 +79,8 @@ If callers use it all up, revocation waits too, and a revoked token works until 
 bao write sys/quotas/rate-limit/grafana-creds path='grafana/creds/*' rate=150 interval=1h
 ```
 
+These limits are for access policies. We do not know of a published limit for service account calls through the Cloud API, and have not looked for one.
+
 ## What the engine cannot clean up
 
 Before it creates anything, the engine records what it is about to create, and keeps the record until that is confirmed gone. If a deletion fails, it tries again about every minute, until 30 days after the token has expired. You can [see what is waiting](operations.md#credentials-that-could-not-be-deleted). These cases can still leave something:

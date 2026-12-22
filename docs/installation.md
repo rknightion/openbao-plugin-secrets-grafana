@@ -74,7 +74,13 @@ Register the new version next to the old one, move the mount to it, and reload i
 
 3. `bao read grafana/info` shows the version that runs.
 
-The configuration, roles and leases stay. In a cluster, put the binary on every node first, and add `-scope=global` to the reload.
+The configuration, roles and leases stay. To go back, tune the mount to the old version and reload again.
+
+In a cluster:
+
+- Put the new binary on **every** node before you run `bao secrets tune`. A node without it loses the mount and answers 404 until you add the binary and reload again.
+- Add `-scope=global` to the reload. Without it, only the node that you ask reloads, and the others keep running the old version.
+- `bao read grafana/info` answers for the node that you ask, so read it on each one.
 
 ## Verify a release
 
