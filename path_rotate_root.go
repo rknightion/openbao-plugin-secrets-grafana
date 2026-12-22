@@ -16,7 +16,7 @@ const (
 	parentNameRole       = "parent"
 
 	// rotationGrace is longer than any request can go on using the old token:
-	// issueTimeout and then undoTimeout.
+	// issueTimeout, then undoTimeout for the lease and again for a helper.
 	rotationGrace = 2 * time.Minute
 	// rotationRetry spares the Cloud API's limit on writes.
 	rotationRetry = 10 * time.Minute
@@ -104,7 +104,7 @@ func (b *backend) replaceParent(ctx context.Context, s logical.Storage, schedule
 
 	_, value, err := c.createToken(ctx, t, identityID, rec.Name, time.Duration(cfg.ParentTTL)*time.Second, now)
 	if err != nil {
-		b.undo(ctx, s, cfg, key, rec, err)
+		b.undo(ctx, s, cfg, key, rec, refused(err))
 
 		if statusOf(err) == http.StatusBadRequest {
 			return nil, fmt.Errorf("%w; if Grafana limits token lifetimes, set or lower parent_ttl", err)
@@ -125,7 +125,7 @@ func (b *backend) replaceParent(ctx context.Context, s logical.Storage, schedule
 	}
 
 	if err := b.tryParent(ctx, &next, t, identityID); err != nil {
-		b.undo(ctx, s, cfg, key, rec, err)
+		b.undo(ctx, s, cfg, key, rec, refused(err))
 
 		return nil, fmt.Errorf("the new token does not work, so the old one stays: %w", err)
 	}

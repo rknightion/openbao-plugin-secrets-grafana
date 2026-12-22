@@ -10,6 +10,22 @@ Each mount stores one parent credential, seal-wrapped. No path returns it. Rotat
 
 **Whoever can write `grafana/role/*` can use everything the parent can reach.** In `grafana` mode that is its Grafana organisation. In `cloud` mode it is the parent's realm. A `cloud` parent can create policies with scopes that it does not hold, so limiting its scopes does not limit roles. Limiting its realm does.
 
+The same goes for teams. A role can add accounts to **any team the parent may add members to**, even one with permissions that the parent lacks. RBAC roles are stricter: Grafana refuses one with permissions that the parent lacks.
+
+To limit a `grafana` parent on Grafana Enterprise or Cloud, give it the basic role None and an RBAC role with these permissions. OSS has no such roles, so there the parent is always Admin.
+
+| For | Permission | Scope |
+| --- | --- | --- |
+| All roles | `serviceaccounts:read`, `serviceaccounts:write`, `serviceaccounts:delete` | `serviceaccounts:*` |
+| `basic_role` | `serviceaccounts:create` | |
+| `teams` | `teams:read`, `teams.permissions:write` | `teams:id:<id>` for each team it may use |
+| `rbac_roles` | `roles:read` | `roles:*` |
+| `rbac_roles` | `users.roles:add`, `users.roles:remove` | `permissions:type:delegate` |
+
+In `cloud` mode such limits are not possible: the parent can use every team, and every RBAC role that an Admin can grant. If that is too much for one stack, use a `grafana` mount for it, with a limited parent.
+
+We tested these permissions on Grafana Cloud, not on self-managed Enterprise.
+
 Give people only what they need:
 
 ```hcl
@@ -41,9 +57,9 @@ path "grafana/cleanup/retry" {
 Some credentials can create others that OpenBao does not know about:
 
 - access policy tokens with `accesspolicies:write` or `stack-service-accounts:write`
-- service account tokens with the Admin role, or with permission to manage service accounts
+- service account tokens with the Admin role, or with permission to manage service accounts, also through a team or RBAC role. Look for `serviceaccounts:` permissions in those
 
-Writing a role with one of those scopes, or `basic_role=Admin`, returns a warning. The engine does not check the permissions of an identity that already exists.
+Writing a role with one of those scopes, or `basic_role=Admin`, returns a warning. The engine does not check the permissions of an identity, team or RBAC role that already exists.
 
 ## The Cloud rate limit
 

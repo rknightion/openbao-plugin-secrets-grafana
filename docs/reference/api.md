@@ -56,6 +56,8 @@ For `service_account_token`, give exactly one of the first two:
 | --- | --- |
 | `service_account` | Name of an existing service account |
 | `basic_role` | Create one for each lease, with the role `None`, `Viewer`, `Editor` or `Admin` |
+| `rbac_roles` | With `basic_role`: names of up to 20 existing RBAC roles to give it, such as `fixed:reports:reader`. Not in Grafana OSS |
+| `teams` | With `basic_role`: names of up to 10 existing teams that it joins. Issuing then takes about six seconds longer |
 | `stack` | Slug of the stack. Required in `cloud` mode, refused in `grafana` mode |
 
 For `access_policy_token`, give `access_policy`, or both `scopes` and `realms`:
@@ -67,6 +69,8 @@ For `access_policy_token`, give `access_policy`, or both `scopes` and `realms`:
 | `realms` | JSON list of what the created policy covers, such as `[{"type":"stack","identifier":"123456"}]`. `type` is `stack` or `org`. A realm can have `labelPolicies`, such as `[{"selector":"{env=\"dev\"}"}]` |
 | `allowed_subnets` | Networks that may use the created policy, such as `192.0.2.0/24` |
 | `region` | Region of the policy. Falls back to the one in `config` |
+
+A name that contains a comma needs a list in a JSON request body: `bao write grafana/role/ci - <<< '{"basic_role":"None","teams":["Dev, Ops"]}'`
 
 ## `grafana/creds/<name>`
 

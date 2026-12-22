@@ -43,6 +43,7 @@ type backend struct {
 	// Replaced in tests.
 	now       func() time.Time
 	retryWait time.Duration
+	teamWait  time.Duration
 }
 
 // NewFactory returns the factory that OpenBao calls for each mount.
@@ -64,6 +65,7 @@ func newBackend(version, commit string) *backend {
 		metrics:   newMetrics(version, commit),
 		now:       time.Now,
 		retryWait: time.Second,
+		teamWait:  teamWait,
 		attempts:  attempts{byName: map[string]attempt{}},
 	}
 

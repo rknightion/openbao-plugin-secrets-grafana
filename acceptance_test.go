@@ -15,9 +15,132 @@ import (
 	"github.com/openbao/openbao/sdk/v2/logical"
 )
 
-// TestAcceptance runs cloud mode against a real Grafana Cloud stack. It makes
-// its own parent in that stack's realm and deletes everything it made. The
-// token it is given is only read from, never rotated.
+// stack is a real Grafana Cloud stack, and an engine to use it with. The token
+// from the environment is the operator's: the tests make their own parents with
+// it, and never rotate it.
+type stack struct {
+	*testing.T
+
+	b        *backend
+	storage  *logical.InmemStorage
+	operator *client
+
+	slug, id, url, region string
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+
+	if os.Getenv("OPENBAO_ACC") != "1" {
+		t.Skip("set OPENBAO_ACC=1 to use a real Grafana Cloud stack")
+	}
+
+	s := &stack{T: t, slug: os.Getenv("GRAFANA_CLOUD_STACK"), b: newBackend("dev", "acceptance"), storage: &logical.InmemStorage{}}
+
+	token := os.Getenv("GRAFANA_CLOUD_TOKEN")
+	if s.slug == "" || token == "" {
+		t.Fatal("GRAFANA_CLOUD_STACK and GRAFANA_CLOUD_TOKEN are required")
+	}
+
+	if err := s.b.Setup(t.Context(), &logical.BackendConfig{
+		Logger:      hclog.NewNullLogger(),
+		System:      &logical.StaticSystemView{DefaultLeaseTTLVal: time.Hour, MaxLeaseTTLVal: 24 * time.Hour},
+		StorageView: s.storage,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.operator = s.client(defaultCloudURL, token)
+
+	var instance struct {
+		ID         int    `json:"id"`
+		URL        string `json:"url"`
+		RegionSlug string `json:"regionSlug"`
+	}
+	if err := s.operator.do(t.Context(), "get_stack", http.MethodGet, "/instances/"+s.slug, nil, nil, &instance); err != nil {
+		t.Fatal(err)
+	}
+
+	s.id, s.url, s.region = strconv.Itoa(instance.ID), strings.TrimRight(instance.URL, "/"), instance.RegionSlug
+
+	return s
+}
+
+func (s *stack) client(base, token string) *client {
+	s.Helper()
+
+	c, err := s.b.newClient(&config{URL: base, Token: token})
+	if err != nil {
+		s.Fatal(err)
+	}
+
+	return c
+}
+
+// parent makes an access policy in the stack's realm, with a token named first.
+func (s *stack) parent(scopes ...string) (*object, string) {
+	s.Helper()
+
+	name := newName("acceptance")
+
+	policy, err := s.operator.createPolicy(s.Context(), s.region, name, policySpec{Scopes: scopes, Realms: []realm{{Type: "stack", Identifier: s.id}}})
+	if err != nil {
+		s.Fatal(err)
+	}
+
+	s.Cleanup(func() {
+		if err := s.operator.deleteIdentity(context.Background(), target{Type: typeAccessPolicy, Region: s.region}, policy.ID); err != nil {
+			s.Errorf("DELETE BY HAND: access policy %s: %v", name, err)
+		}
+	})
+
+	_, token, err := s.operator.createPolicyToken(s.Context(), s.region, policy.ID, "first", time.Hour, time.Now())
+	if err != nil {
+		s.Fatal(err)
+	}
+
+	return &object{ID: policy.ID, Name: name}, token
+}
+
+// account makes a service account on the stack.
+func (s *stack) account(name, role string) *object {
+	s.Helper()
+
+	account, err := s.operator.createAccount(s.Context(), s.slug, name, role)
+	if err != nil {
+		s.Fatal(err)
+	}
+
+	s.Cleanup(func() {
+		if err := s.operator.deleteIdentity(context.Background(), target{Type: typeServiceAccount, Stack: s.slug}, account.ID); err != nil {
+			s.Errorf("DELETE BY HAND: service account %s: %v", name, err)
+		}
+	})
+
+	return account
+}
+
+func (s *stack) run(op logical.Operation, path string, data map[string]any) *logical.Response {
+	s.Helper()
+
+	resp, err := s.b.HandleRequest(s.Context(), &logical.Request{Operation: op, Path: path, Data: data, Storage: s.storage})
+	if err != nil {
+		s.Fatalf("%s %s: %v", op, path, err)
+	}
+
+	return resp
+}
+
+func (s *stack) revoke(lease *logical.Response) {
+	s.Helper()
+
+	if _, err := s.b.HandleRequest(s.Context(), &logical.Request{Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: s.storage}); err != nil {
+		s.Fatal(err)
+	}
+}
+
+// TestAcceptance runs cloud mode against a real Grafana Cloud stack, and deletes
+// everything it made.
 //
 //	OPENBAO_ACC=1 GRAFANA_CLOUD_TOKEN=... GRAFANA_CLOUD_STACK=example \
 //	  go test -tags acceptance -run TestAcceptance -v .
@@ -25,83 +148,17 @@ import (
 // That token needs stacks:read, accesspolicies:read, accesspolicies:write,
 // accesspolicies:delete and stack-service-accounts:write.
 func TestAcceptance(t *testing.T) {
-	if os.Getenv("OPENBAO_ACC") != "1" {
-		t.Skip("set OPENBAO_ACC=1 to use a real Grafana Cloud stack")
-	}
+	s := newStack(t)
+	b, storage, operator, region, run := s.b, s.storage, s.operator, s.region, s.run
 
-	stack, operatorToken := os.Getenv("GRAFANA_CLOUD_STACK"), os.Getenv("GRAFANA_CLOUD_TOKEN")
-	if stack == "" || operatorToken == "" {
-		t.Fatal("GRAFANA_CLOUD_STACK and GRAFANA_CLOUD_TOKEN are required")
-	}
-
-	b := newBackend("dev", "acceptance")
-	storage := &logical.InmemStorage{}
-
-	if err := b.Setup(t.Context(), &logical.BackendConfig{
-		Logger:      hclog.NewNullLogger(),
-		System:      &logical.StaticSystemView{DefaultLeaseTTLVal: time.Hour, MaxLeaseTTLVal: 24 * time.Hour},
-		StorageView: storage,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	operator, err := b.newClient(&config{URL: defaultCloudURL, Token: operatorToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var instance struct {
-		ID         int    `json:"id"`
-		URL        string `json:"url"`
-		RegionSlug string `json:"regionSlug"`
-	}
-	if err := operator.do(t.Context(), "get_stack", http.MethodGet, "/instances/"+stack, nil, nil, &instance); err != nil {
-		t.Fatal(err)
-	}
-
-	region, realms := instance.RegionSlug, []realm{{Type: "stack", Identifier: strconv.Itoa(instance.ID)}}
-	parentName := newName("acceptance")
-
-	policy, err := operator.createPolicy(t.Context(), region, parentName, policySpec{
-		Scopes: []string{"accesspolicies:read", "accesspolicies:write", "accesspolicies:delete", "stack-service-accounts:write"},
-		Realms: realms,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		if err := operator.deleteIdentity(context.Background(), target{Type: typeAccessPolicy, Region: region}, policy.ID); err != nil {
-			t.Errorf("DELETE BY HAND: access policy %s: %v", parentName, err)
-		}
-	})
-
-	_, parent, err := operator.createPolicyToken(t.Context(), region, policy.ID, "first", time.Hour, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	run := func(op logical.Operation, path string, data map[string]any) *logical.Response {
-		t.Helper()
-
-		resp, err := b.HandleRequest(t.Context(), &logical.Request{Operation: op, Path: path, Data: data, Storage: storage})
-		if err != nil {
-			t.Fatalf("%s %s: %v", op, path, err)
-		}
-
-		return resp
-	}
+	policy, parent := s.parent("accesspolicies:read", "accesspolicies:write", "accesspolicies:delete", "stack-service-accounts:write")
+	parentName := policy.Name
 
 	// status calls Grafana with an issued token.
 	status := func(base, path, token string) int {
 		t.Helper()
 
-		c, err := b.newClient(&config{URL: strings.TrimRight(base, "/"), Token: token})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if err := c.do(t.Context(), "check", http.MethodGet, path, nil, nil, nil); err != nil {
+		if err := s.client(base, token).do(t.Context(), "check", http.MethodGet, path, nil, nil, nil); err != nil {
 			return statusOf(err)
 		}
 
@@ -132,39 +189,27 @@ func TestAcceptance(t *testing.T) {
 	wantStatus("old parent", defaultCloudURL, "/v1/accesspolicies?region="+region, parent, http.StatusUnauthorized)
 
 	run(logical.UpdateOperation, "role/policy", map[string]any{
-		"credential_type": "access_policy_token", "scopes": "accesspolicies:read", "realms": `[{"type":"stack","identifier":"` + strconv.Itoa(instance.ID) + `"}]`, "ttl": "15m",
+		"credential_type": "access_policy_token", "scopes": "accesspolicies:read", "realms": `[{"type":"stack","identifier":"` + s.id + `"}]`, "ttl": "15m",
 	})
 	run(logical.UpdateOperation, "role/attached-policy", map[string]any{"credential_type": "access_policy_token", "access_policy": parentName, "ttl": "15m"})
-	run(logical.UpdateOperation, "role/account", map[string]any{"basic_role": "Viewer", "stack": stack, "ttl": "15m"})
+	run(logical.UpdateOperation, "role/account", map[string]any{"basic_role": "Viewer", "stack": s.slug, "ttl": "15m"})
 
 	accountName := newName("acceptance-target")
+	s.account(accountName, "Viewer")
 
-	account, err := operator.createAccount(t.Context(), stack, accountName, "Viewer")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		if err := operator.deleteIdentity(context.Background(), target{Type: typeServiceAccount, Stack: stack}, account.ID); err != nil {
-			t.Errorf("DELETE BY HAND: service account %s: %v", accountName, err)
-		}
-	})
-
-	run(logical.UpdateOperation, "role/attached-account", map[string]any{"service_account": accountName, "stack": stack, "ttl": "15m"})
+	run(logical.UpdateOperation, "role/attached-account", map[string]any{"service_account": accountName, "stack": s.slug, "ttl": "15m"})
 
 	for _, tc := range []struct{ role, base, path string }{
 		{"policy", defaultCloudURL, "/v1/accesspolicies?region=" + region},
 		{"attached-policy", defaultCloudURL, "/v1/accesspolicies?region=" + region},
-		{"account", instance.URL, "/api/search"},
-		{"attached-account", instance.URL, "/api/search"},
+		{"account", s.url, "/api/search"},
+		{"attached-account", s.url, "/api/search"},
 	} {
 		lease := run(logical.ReadOperation, "creds/"+tc.role, nil)
 		token := lease.Data["token"].(string)
 		wantStatus(tc.role+" issued", tc.base, tc.path, token, http.StatusOK)
 
-		if _, err := b.HandleRequest(t.Context(), &logical.Request{Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: storage}); err != nil {
-			t.Fatal(err)
-		}
+		s.revoke(lease)
 
 		wantStatus(tc.role+" revoked", tc.base, tc.path, token, http.StatusUnauthorized)
 	}
@@ -173,7 +218,7 @@ func TestAcceptance(t *testing.T) {
 	selector := `{env="dev"}`
 	run(logical.UpdateOperation, "role/limited", map[string]any{
 		"credential_type": "access_policy_token", "scopes": "accesspolicies:read,metrics:read", "ttl": "15m",
-		"realms":          `[{"type":"stack","identifier":"` + strconv.Itoa(instance.ID) + `","labelPolicies":[{"selector":"{env=\"dev\"}"}]}]`,
+		"realms":          `[{"type":"stack","identifier":"` + s.id + `","labelPolicies":[{"selector":"{env=\"dev\"}"}]}]`,
 		"allowed_subnets": "192.0.2.0/24",
 	})
 
@@ -227,12 +272,7 @@ func TestAcceptance(t *testing.T) {
 		t.Errorf("cleanup records left: %v", left)
 	}
 
-	c, err := b.newClient(&config{URL: defaultCloudURL, Token: operatorToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	tokens, err := c.policyTokens(t.Context(), region, policy.ID)
+	tokens, err := operator.policyTokens(t.Context(), region, policy.ID)
 	if err != nil || len(tokens) != 1 {
 		t.Errorf("tokens on the parent policy: %d, want only the rotated one (%v)", len(tokens), err)
 	}

@@ -27,7 +27,7 @@ Start with the [quick start for self-managed Grafana](quickstart-oss.md) or the 
 A role does one of two things:
 
 - **Use an existing identity.** Name a service account or access policy. Each lease adds a token to it, and removes that token at the end. Use this when somebody manages permissions elsewhere, such as in Terraform.
-- **Create an identity for each lease.** Give a basic role, or scopes and realms. Each lease gets its own service account or access policy, and it is deleted at the end.
+- **Create an identity for each lease.** Give a basic role with optional teams and RBAC roles, or scopes and realms. Each lease gets its own service account or access policy, and it is deleted at the end.
 
 ## More
 
