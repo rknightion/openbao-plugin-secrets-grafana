@@ -15,9 +15,35 @@ The first command is needed once. Check both names: the engine refuses a name th
 
 Rotation creates a new token, checks that it works, stores it, and deletes the old one. If the old one cannot be deleted yet, the response says so. The engine then tries every minute, and `grafana/config` shows `retiring_token_name` until it is done.
 
-The new token has no expiry. A Grafana that limits the lifetime of tokens refuses to create it. There, make the new parent token by hand and write it to `config`.
-
 In `cloud` mode, rotation needs `region` in `config` and the three `accesspolicies` scopes.
+
+Give each mount a parent of its own. If two mounts share a token, rotating one breaks the other.
+
+### On a schedule
+
+```sh
+bao write grafana/config rotation_period=720h
+```
+
+The engine then replaces the parent every 30 days. The first time is one period after this command, so run `config/rotate-root` once by hand if somebody has seen the token. The response names the token that will be deleted, and when. Check it.
+
+A scheduled rotation deletes the old token two to three minutes later, so that requests in progress can finish. `config/rotate-root` deletes it at once, which is what you want after a leak. If a rotation fails, the old parent stays in use and the engine tries again every ten minutes.
+
+If a tool such as OpenTofu writes `config`, leave `token` and `parent_token_name` out of it once the engine rotates them. A tool that writes back the first token writes one that no longer exists.
+
+If you restore a backup of OpenBao from before a rotation, its parent token is gone from Grafana. Write a new one to `config`.
+
+### Where Grafana limits token lifetimes
+
+Grafana then refuses a parent with no expiry. Give the parent one, and a schedule to replace it in time:
+
+```sh
+bao write grafana/config rotation_period=240h parent_ttl=720h
+```
+
+`parent_ttl` must be at least twice `rotation_period`, so that a failed rotation can be repeated for a full period. Use it only where Grafana demands an expiry. If OpenBao is down until the parent expires, the mount stops until you write a new token.
+
+If the parent that you made by hand expires sooner than the schedule expects, the engine rotates it half way to its expiry.
 
 ## Move Grafana to another address
 
@@ -38,11 +64,29 @@ The engine never deletes at the new address what it created at the old one. It k
 | `openbao_grafana_rotate_total` | `outcome` |
 | `openbao_grafana_upstream_requests_total` | `operation`, `status` |
 | `openbao_grafana_cleanup_overdue` | |
+| `openbao_grafana_parent_rotation_due_timestamp_seconds` | |
+| `openbao_grafana_parent_expiry_timestamp_seconds` | |
 | `openbao_grafana_build_info` | `version`, `revision` |
 
 `outcome` is `success`, `rate_limited`, `skipped` or `error`. `skipped` means that `config` points at another address.
 
-Alert when `openbao_grafana_cleanup_overdue` stays above 0 for more than an hour. It means that something should be gone from Grafana and is not. The OpenBao log says why.
+The two times are missing when they do not apply: without `rotation_period`, or if the parent has no expiry. The engine learns the expiry only if `parent_identity` and `parent_token_name` are set.
+
+Alerts worth having:
+
+```promql
+# Something should be gone from Grafana and is not. Use "for: 1h".
+openbao_grafana_cleanup_overdue > 0
+
+# Scheduled rotation is failing.
+time() - openbao_grafana_parent_rotation_due_timestamp_seconds > 900
+
+# The parent expires within a week, and no schedule will replace it.
+(openbao_grafana_parent_expiry_timestamp_seconds - time() < 604800)
+  unless openbao_grafana_parent_rotation_due_timestamp_seconds
+```
+
+The OpenBao log says why. These numbers come from the engine, so they stop when OpenBao does. Watch OpenBao itself too.
 
 ## Problems
 
@@ -53,7 +97,7 @@ Alert when `openbao_grafana_cleanup_overdue` stays above 0 for more than an hour
 | `redirects are not followed` | Set `url` to the address in the message |
 | `the response is not the expected JSON` | `url` points at something other than Grafana, often a login page in front of it |
 | A TLS error about protocol versions | Grafana, or the proxy before it, cannot use TLS 1.3. Upgrade it, or set `tls_min_version=1.2` |
-| `HTTP 400` that mentions token lifetimes | Lower the role's `max_ttl` to what Grafana allows |
+| `HTTP 400` that mentions token lifetimes | Lower the role's `max_ttl` to what Grafana allows. For rotation, see [Where Grafana limits token lifetimes](#where-grafana-limits-token-lifetimes) |
 | `is disabled in Grafana` | Somebody disabled the role's service account, or made its access policy inactive. Enable it in Grafana. The engine never does that itself |
 
 ### Leases that OpenBao gave up on

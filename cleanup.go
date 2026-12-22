@@ -136,6 +136,12 @@ func (b *backend) periodic(ctx context.Context, req *logical.Request) error {
 		}
 	}
 
+	if cfg != nil {
+		b.rotateIfDue(ctx, req.Storage, cfg)
+	}
+
+	b.metrics.parent(cfg)
+
 	keys, err := b.dueRecords(ctx, req.Storage)
 	if err != nil {
 		return err

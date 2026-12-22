@@ -28,6 +28,9 @@ type backend struct {
 
 	// configMu covers every change to the stored config. Reads take no lock.
 	configMu sync.Mutex
+	// rotateAfter holds back a scheduled rotation after a failed one. configMu
+	// covers it.
+	rotateAfter time.Time
 
 	transportMu  sync.Mutex
 	transport    *http.Transport

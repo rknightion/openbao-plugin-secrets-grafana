@@ -52,6 +52,7 @@ func newMount(t *testing.T) *mount {
 
 	m.b = newBackend("1.2.3", "abc123")
 	m.b.now = func() time.Time { return m.clock }
+	m.fake.now = m.b.now
 	m.b.retryWait = time.Millisecond
 
 	err := m.b.Setup(t.Context(), &logical.BackendConfig{

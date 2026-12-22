@@ -20,13 +20,23 @@ Read, write or delete. A write changes only the fields it names.
 | `tls_min_version` | `1.3` | Set `1.2` only for a Grafana that cannot use TLS 1.3 |
 | `parent_identity` | | Name of the service account or access policy that the parent token belongs to. For rotation |
 | `parent_token_name` | | Name of the parent token itself. For rotation |
-| `verify_connection` | `true` | Try the credential before storing it. Not stored |
+| `rotation_period` | `0` | Replace the parent token when it has been in use this long. `0` is off. At least `1h` |
+| `parent_ttl` | `0` | Expiry of the parent tokens that the engine creates. `0` is none. At least `1h`, and at least twice `rotation_period` |
+| `verify_connection` | `true` | Try the credential, and look up `parent_token_name`, before storing them. Not stored |
 
-Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. Reads show `retiring_token_name` while an old parent token is still to be deleted.
+Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. `rotation_period` needs both names, and `region` in `cloud` mode.
+
+Reads also show:
+
+| Field | Meaning |
+| --- | --- |
+| `rotation_clock_start` | When `rotation_period` began to count: when the parent was written or created, a name changed, or the schedule was turned on |
+| `parent_expires_at` | When the parent token expires, if the engine knows that it does |
+| `retiring_token_name` | An old parent token that is still to be deleted |
 
 ## `grafana/config/rotate-root`
 
-Write, with no fields. Creates a new token for `parent_identity`, stores it, and deletes `parent_token_name`. Returns the new `parent_token_name`. See [Rotate the parent](../operations.md#rotate-the-parent).
+Write, with no fields. Creates a new token for `parent_identity`, stores it, and deletes `parent_token_name`. The new token expires after `parent_ttl`, if that is set. Returns the new `parent_token_name`. See [Rotate the parent](../operations.md#rotate-the-parent).
 
 ## `grafana/role/<name>`
 

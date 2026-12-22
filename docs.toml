@@ -44,7 +44,10 @@ Security = "security.md"
 Operations = "operations.md"
 
 [[site.nav]]
-Design = "designs/grafana-secrets-engine.md"
+Design = [
+    { "The Engine" = "designs/grafana-secrets-engine.md" },
+    { "Scheduled Rotation" = "designs/scheduled-rotation.md" },
+]
 
 [assets]
 social_image = "assets/social-card.png"

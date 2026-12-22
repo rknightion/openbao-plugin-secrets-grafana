@@ -66,4 +66,6 @@ The token still expires. What can remain is a service account or access policy w
 
 ## What needs no token
 
-`grafana/info` shows the plugin's version. `grafana/metrics` shows counts. Neither shows the name of a role, stack or token.
+`grafana/info` shows the plugin's version. `grafana/metrics` shows counts, and when the parent token rotates and expires. Neither shows the name of a role, stack or token.
+
+An OpenBao policy cannot restrict these two paths. If that matters to you, block them in the proxy or firewall in front of OpenBao.

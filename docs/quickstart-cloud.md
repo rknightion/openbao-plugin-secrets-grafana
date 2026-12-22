@@ -32,7 +32,7 @@ bao write -f grafana/config/rotate-root
 rm parent-token.txt
 ```
 
-The second command replaces the token with one that only OpenBao knows, and deletes the one you made. It needs the three `accesspolicies` scopes. Leave it out if the parent issues only service account tokens.
+The second command replaces the token with one that only OpenBao knows, and deletes the one you made. It needs the three `accesspolicies` scopes. Leave it out if the parent issues only service account tokens. The engine can also [rotate on a schedule](operations.md#on-a-schedule).
 
 ## 3. Issue access policy tokens
 

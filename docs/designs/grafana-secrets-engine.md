@@ -47,7 +47,6 @@ It is the third of a family with [openbao-plugin-secrets-github](https://github.
 
 *   **No limit on what a role may grant.** Anyone who can write roles can use all the parent's authority. OpenBao ACLs on `role/*` are the control. The ceiling is what the parent can reach: its Grafana organisation in `grafana` mode, its realm in `cloud` mode.
 *   **No assignment of fixed or custom RBAC roles, teams or folder permissions.** Give these to a service account yourself and point a role at it.
-*   **No scheduled rotation of the parent.** An operator or a scheduler calls `config/rotate-root`.
 *   **No legacy Grafana API keys**, no HashiCorp Vault support, no management of stacks or dashboards.
 *   **No pool of parents to get past the Cloud rate limit.**
 *   **No username and password parents.** A service account token belongs to one organisation, so a Grafana with several organisations uses one mount for each.
@@ -183,6 +182,8 @@ Finding nothing counts as done only after a search that succeeded and read every
 
 ### 6. Rotating the parent
 
+[Scheduled rotation](scheduled-rotation.md) extends this section. Where they differ, that document applies.
+
 Requires `parent_identity` and `parent_token_name`. Under the lock that every config change takes:
 
 1.  List the tokens of `parent_identity` and stop with an error if `parent_token_name` is not one of them. This catches a name that does not exist. It cannot catch the name of a different token of the same identity, which would then be deleted, so the docs tell the operator to check it.
@@ -191,9 +192,9 @@ Requires `parent_identity` and `parent_token_name`. Under the lock that every co
 4.  In one config write, store the new token and its name, and move the old name, with the identity's ID, to a `retiring` entry. This is the moment of change.
 5.  Delete the new token's cleanup record. Delete the old token, using the new one, and clear `retiring`.
 
-The cleanup function never deletes the token that the config names as its parent. If the engine stops before step 4, the periodic task deletes the new token. If it stops after step 4, or deleting the old token fails, the periodic task deletes the old one while `retiring` is set. Writing a new `token` by hand does not disturb it. Reading `config` shows it as `retiring_token_name`, and another rotation is refused until it is clear.
+The cleanup function never deletes the token that the config names as its parent. If the engine stops before step 4, the periodic task deletes the new token. If it stops after step 4, or deleting the old token fails, the periodic task deletes the old one while `retiring` is set. Writing a new `token` by hand does not disturb it. Reading `config` shows it as `retiring_token_name`. Another `config/rotate-root` deletes it first.
 
-The new token has no expiry, even if the old one had. An expiry that passes unnoticed would stop the mount, and the engine does not rotate on its own. A Grafana that enforces a maximum token lifetime refuses such a token, so rotation does not work there. The error says so.
+The new token has no expiry, even if the old one had, unless the operator sets `parent_ttl`. An expiry that passes unnoticed would stop the mount. A Grafana that enforces a maximum token lifetime refuses a token with no expiry, and the error names `parent_ttl`.
 
 ### 7. HTTP client
 
@@ -264,7 +265,6 @@ New repository, first release `v0.1.0` through release-please. The API may chang
 
 ## Future Improvements
 
-*   Rotating the parent on a schedule.
 *   Assigning RBAC roles to created service accounts where the edition supports it.
 *   A mount-level list of scopes and basic roles that roles may grant.
 
@@ -297,7 +297,7 @@ Cloud lists follow `metadata.pagination.pageCursor` while `nextPage` is set. A D
 
 | Key | JSON |
 | --- | --- |
-| `config` | `mode, url, token, region, ca_cert, tls_min_version, parent_identity, parent_token_name, retiring{token_name, identity_id, region}` |
+| `config` | `mode, url, token, region, ca_cert, tls_min_version, parent_identity, parent_token_name, retiring{token_name, identity_id, region, delete_after}, rotation_period, parent_ttl, rotation_clock_start, parent_expires_at, expiry_checked` |
 | `role/<name>` | the role fields; durations in seconds |
 | `cleanup/<due>-<name>` | `name, due, type, url, stack, region, identity_id, linked_key` |
 
@@ -326,6 +326,7 @@ One registry for each mount. Prefix `openbao_grafana_`.
 | `rotate_total` | `outcome` |
 | `upstream_requests_total` | `operation` (the names in Contract 1), `status`: `2xx`, `3xx`, `4xx`, `429`, `5xx`, `error` |
 | `cleanup_overdue` (gauge) | none; due records left after the last periodic run, skipped ones included |
+| `parent_rotation_due_timestamp_seconds`, `parent_expiry_timestamp_seconds` (gauges) | none; absent when they do not apply |
 | `build_info` | `version`, `revision` |
 
 `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. The binary takes `-X main.version` and `-X main.commit`, and `--version` prints `openbao-plugin-secrets-grafana <version> (commit <sha>)`.

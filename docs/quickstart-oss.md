@@ -22,7 +22,7 @@ bao write -f grafana/config/rotate-root
 rm parent-token.txt
 ```
 
-The first command checks the token against Grafana before it stores it. The second replaces the token with one that only OpenBao knows, and deletes the one you made.
+The first command checks the token against Grafana before it stores it. The second replaces the token with one that only OpenBao knows, and deletes the one you made. The engine can also [do that on a schedule](operations.md#on-a-schedule).
 
 ## 3. Issue tokens for a service account you have
 
