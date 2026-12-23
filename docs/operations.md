@@ -53,7 +53,7 @@ If the parent that you made by hand expires sooner than the schedule expects, th
 bao read grafana/config/check
 ```
 
-This tries the parent credential in Grafana. If Grafana does not accept it, the command fails with the reason. If it works but cannot be rotated, for example because somebody renamed its service account, there is a warning.
+This tries the parent credential in Grafana. If Grafana does not accept it, the command fails with the reason. If it works but cannot be rotated, for example because somebody renamed its service account, there is a warning. See [`config/check`](reference/api.md#grafanaconfigcheck) for the limits of its permission check.
 
 ## Move Grafana to another address
 
@@ -89,7 +89,7 @@ The repository has both:
 
 | Alert | Meaning |
 | --- | --- |
-| `OpenBaoGrafanaParentNotUsable` | Grafana does not accept the parent, so nothing can be issued or revoked |
+| `OpenBaoGrafanaParentNotUsable` | The last parent check failed |
 | `OpenBaoGrafanaIssueFailing` | More than half of the requests for credentials fail |
 | `OpenBaoGrafanaCleanupOverdue` | Something should be gone from Grafana and is not |
 | `OpenBaoGrafanaRotationLate` | The scheduled rotation is failing |

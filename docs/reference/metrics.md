@@ -25,4 +25,4 @@ reader: operator
 
 The two times are missing when they do not apply: without `rotation_period`, or if the parent has no expiry. The engine learns the expiry only if `parent_identity` and `parent_token_name` are set.
 
-`openbao_grafana_parent_usable` is 1 if Grafana accepted the parent at the last check and 0 if it did not. The engine checks about every ten minutes, and within a minute of a request that Grafana refuses with a 401.
+`openbao_grafana_parent_usable` is 1 if the last check treated the parent as usable and 0 if the check failed. A failed check can mean Grafana could not be reached or, in `grafana` mode, that the parent cannot read service accounts. The check does not test every permission; see [`config/check`](api.md#grafanaconfigcheck). The engine checks about every ten minutes, and within a minute of a request that Grafana refuses with a 401.
