@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.2...v0.1.3) (2026-12-23)
+
+
+### Features
+
+* read a credential in the shape of a KV version 2 secret ([#49](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/49)) ([0d34766](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/0d34766914228337864c7cd2e8f9c3d05654e58c))
+
 ## [0.1.2](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.1...v0.1.2) (2026-12-23)
 
 
