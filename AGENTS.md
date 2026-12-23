@@ -63,7 +63,7 @@ test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
   compatible. Credit what you adapt in `NOTICE`.
 - This repository is public. Use example values: stack `example`, ID `123456`, `192.0.2.0/24`, `grafana.example.com`.
 
-## Tasks
+## Task interface
 
 `just --list` shows them. `just check` is the pull request gate. `just test-integration` needs Docker and takes about two
 minutes. Run `just` with stdin from `/dev/null`.

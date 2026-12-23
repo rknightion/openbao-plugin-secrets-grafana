@@ -10,6 +10,15 @@ landing: pr
 Public repository and credential broker: no real organisation, stack or account identifiers, tokens, email addresses or
 private hostnames in any issue, pull request or document. Run `just` with stdin from `/dev/null`.
 
+## Focused red proof
+
+Dispatch the pushed comparator and fix SHAs in parallel with the same selector. Check that the selected test fails as
+expected on the comparator and passes on the fix. Required pull request checks still apply.
+
+```sh
+gh workflow run red-proof.yml --repo rknightion/openbao-plugin-secrets-grafana -f ref="$sha" -f package=. -f run_pattern='^TestConfigRefuses$'
+```
+
 ## Queue
 
 - The queue is open issues labelled `ready`:
