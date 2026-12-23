@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.1...v0.1.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* do not promise permissions that the parent check did not test ([#28](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/28)) ([6470a0d](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/6470a0d0162e320e982f489c242944de33282391))
+
 ## [0.1.1](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.0...v0.1.1) (2026-12-22)
 
 
