@@ -461,3 +461,34 @@ func TestRefusedCreateLeavesNoCleanup(t *testing.T) {
 		t.Errorf("%d calls", got)
 	}
 }
+
+func TestCredsAsKVSecret(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "15m", "max_ttl": "1h"})
+
+	lease := m.do(logical.ReadOperation, "data/creds/r", nil)
+	if lease.Secret == nil || lease.Secret.TTL != 15*time.Minute || lease.Secret.MaxTTL != time.Hour {
+		t.Fatalf("lease: %+v", lease.Secret)
+	}
+
+	data := lease.Data["data"].(map[string]any)
+	if data["token"] == "" || !strings.HasPrefix(data["token_name"].(string), "obao-r-") {
+		t.Errorf("data: %v", data)
+	}
+
+	metadata := lease.Data["metadata"].(map[string]any)
+	if metadata["version"] != m.clock.Unix() || metadata["created_time"] != "2026-01-01T12:00:00Z" || metadata["deletion_time"] != "" || metadata["destroyed"] != false {
+		t.Errorf("metadata: %v", metadata)
+	}
+
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+
+	m.wantNames("")
+	m.wantRecords(0)
+
+	if _, err := m.try(logical.ReadOperation, "data/creds/unknown", nil); err == nil {
+		t.Error("an unknown role gave no error")
+	}
+}

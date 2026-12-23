@@ -27,8 +27,18 @@ const (
 )
 
 func (b *backend) pathCreds() *framework.Path {
+	return credsPath("creds/", b.credsRead, "Issue a credential for a role.")
+}
+
+// pathCredsKV is where a client that only knows KV version 2 looks for
+// creds/<name>: it puts data/ in front of the path.
+func (b *backend) pathCredsKV() *framework.Path {
+	return credsPath("data/creds/", b.credsReadKV, "Issue a credential for a role, in the shape of a KV version 2 secret.")
+}
+
+func credsPath(prefix string, read framework.OperationFunc, synopsis string) *framework.Path {
 	return &framework.Path{
-		Pattern: "creds/" + framework.GenericNameRegex("name"),
+		Pattern: prefix + framework.GenericNameRegex("name"),
 		Fields: map[string]*framework.FieldSchema{
 			"name": {Type: framework.TypeString, Description: "Name of the role."},
 			"ttl": {
@@ -37,10 +47,34 @@ func (b *backend) pathCreds() *framework.Path {
 			},
 		},
 		Operations: map[logical.Operation]framework.OperationHandler{
-			logical.ReadOperation: &framework.PathOperation{Callback: knownFieldsOnly(b.credsRead), ForwardPerformanceStandby: true},
+			logical.ReadOperation: &framework.PathOperation{Callback: knownFieldsOnly(read), ForwardPerformanceStandby: true},
 		},
-		HelpSynopsis: "Issue a credential for a role.",
+		HelpSynopsis: synopsis,
 	}
+}
+
+// credsReadKV is credsRead with the answer nested as KV version 2 does it. The
+// lease stays on the response, so a client that renews leases still can.
+func (b *backend) credsReadKV(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	resp, err := b.credsRead(ctx, req, d)
+	if err != nil {
+		return nil, err
+	}
+
+	now := b.now().UTC()
+	resp.Data = map[string]any{
+		"data": resp.Data,
+		"metadata": map[string]any{
+			"created_time":    now.Format(time.RFC3339Nano),
+			"custom_metadata": nil,
+			"deletion_time":   "",
+			"destroyed":       false,
+			// Every read is a new credential, so the version has to change.
+			"version": now.Unix(),
+		},
+	}
+
+	return resp, nil
 }
 
 // issued is a new credential and the identity it belongs to.

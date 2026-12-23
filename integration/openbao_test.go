@@ -371,6 +371,27 @@ func TestPlugin(t *testing.T) {
 		revoke(lease)
 	})
 
+	t.Run("KV version 2 client", func(t *testing.T) {
+		secret, err := bao.KVv2("grafana").Get(t.Context(), "creds/ci")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if token, _ := secret.Data["token"].(string); !g.works(token) || secret.VersionMetadata.Version == 0 || secret.VersionMetadata.CreatedTime.IsZero() {
+			t.Errorf("works: %v, metadata: %+v", g.works(token), secret.VersionMetadata)
+		}
+
+		if renewed, err := bao.Sys().Renew(secret.Raw.LeaseID, 0); err != nil || renewed.LeaseDuration == 0 {
+			t.Errorf("renewing: %+v, %v", renewed, err)
+		}
+
+		revoke(secret.Raw)
+
+		if g.works(secret.Data["token"].(string)) {
+			t.Error("the token works after revoking")
+		}
+	})
+
 	t.Run("team", func(t *testing.T) {
 		var team struct {
 			ID int `json:"teamId"`
