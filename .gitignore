@@ -16,8 +16,9 @@ grafana-test.env
 # OpenBao binaries downloaded by just test-integration
 /.tools/
 
-# Local Codex workspace
+# Local agent workspaces
 codex/
+docs/superpowers/
 
 # Hub-injected documentation build files (m7kni-net-site)
 zensical.toml
