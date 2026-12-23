@@ -81,6 +81,8 @@ If callers use it all up, revocation waits too, and a revoked token works until 
 bao write sys/quotas/rate-limit/grafana-creds path='grafana/creds/*' rate=150 interval=1h
 ```
 
+That does not cover the [KV shape](reference/api.md#grafanadatacredsname), `grafana/data/creds/*`. If a policy allows that path, `grafana/*` included, give it a quota of its own.
+
 These limits are for access policies. We do not know of a published limit for service account calls through the Cloud API, and have not looked for one.
 
 ## What the engine cannot clean up

@@ -105,4 +105,41 @@ template {
 
 The same lease holds the addresses and user names to send to, such as `{{ .Data.otlp_url }}` and `{{ .Data.otlp_username }}`. See the [full list](reference/api.md#grafanacredsname).
 
+### Give Alloy a credential
+
+Grafana Alloy watches a file for changes, so it can use the one that OpenBao Agent writes:
+
+```alloy
+local.file "grafana_token" {
+  filename  = "/run/collector/grafana-token"
+  is_secret = true
+}
+```
+
+Use `local.file.grafana_token.content` as the password. Alloy sees a new token without a restart.
+
+Without an agent, Alloy's `remote.vault` can ask OpenBao itself. It only knows KV version 2, so it reads the [KV shape of the same credential](reference/api.md#grafanadatacredsname):
+
+```alloy
+remote.vault "grafana" {
+  server = "https://openbao.example.com"
+  path   = "grafana"
+  key    = "creds/collector"
+
+  auth.approle {
+    role_id = "..."
+    secret  = local.file.secret_id.content
+  }
+}
+```
+
+Use `remote.vault.grafana.data.token` as the password. Alloy renews the lease and asks for a new credential when it ends. Two settings matter:
+
+- Give the login role a `token_period`, such as `token_period=1h`, and no `token_explicit_max_ttl`. When the login ends, OpenBao deletes the credential with it. Alloy 1.23 then logs in again, but keeps using the deleted credential until its lease would have ended.
+- Leave `reread_frequency` unset. With it, every read issues another credential.
+
+The policy of the login role needs `read` on `grafana/data/creds/collector`, and the `default` policy for renewing.
+
+### Tools that read on a timer
+
 A tool that reads `creds/` on a timer without renewing gets a new credential every time. That spends the rate limit and leaves each earlier credential alive until its lease ends.

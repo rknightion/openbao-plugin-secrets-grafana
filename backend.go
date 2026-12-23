@@ -89,6 +89,7 @@ func newBackend(version, commit string) *backend {
 			b.pathRoleList(),
 			b.pathRole(),
 			b.pathCreds(),
+			b.pathCredsKV(),
 			b.pathCleanupList(),
 			b.pathCleanupRetry(),
 			b.pathInfo(),

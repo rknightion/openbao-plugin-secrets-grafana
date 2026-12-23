@@ -122,6 +122,19 @@ The user names are for basic authentication, with the token as the password. In 
 | 429 | Grafana's rate limit. The message says how long to wait, if Grafana does |
 | 502 | Grafana refused or failed. The message holds its status and reason |
 
+## `grafana/data/creds/<name>`
+
+Read. The same as `grafana/creds/<name>`, in the shape of a KV version 2 secret, for clients that cannot read anything else. Such a client puts `data/` in the path itself: tell it that the mount is `grafana` and the secret is `creds/<name>`.
+
+The fields above are under `data`. `metadata` holds `created_time` and a `version` that is the time of the read in Unix seconds. Asking for a `version` gives a 400, because there are no old ones.
+
+It is a workaround, not a KV store:
+
+- Every read issues a new credential. Use it only with a client that renews the lease in the answer and reads again when the lease ends. One that ignores the lease loses its credential after `ttl`, and one that reads on a timer leaves a trail of credentials.
+- It needs its own policy: access to `grafana/creds/ci` does not give access to `grafana/data/creds/ci`.
+
+Grafana Alloy 1.23 is a client that works. See [Give Alloy a credential](../quickstart-cloud.md#give-alloy-a-credential).
+
 ## `grafana/cleanup`
 
 List. Shows the credentials that should be gone from Grafana and are not, oldest first and at most 1000. Use `bao list -detailed grafana/cleanup` for the details:
