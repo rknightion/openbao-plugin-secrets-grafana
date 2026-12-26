@@ -2,6 +2,7 @@ package grafanasecrets
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestRetryAfterFailedCleanupLink(t *testing.T) {
 				_, err := m.b.HandleRequest(t.Context(), &logical.Request{
 					Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: unavailableCleanupList{m.storage},
 				})
-				if err != logical.ErrReadOnly {
+				if !errors.Is(err, logical.ErrReadOnly) {
 					t.Fatalf("revoke: got %v, want read-only error", err)
 				}
 				m.wantRecords(2)

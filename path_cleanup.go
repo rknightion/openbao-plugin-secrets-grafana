@@ -75,7 +75,7 @@ func (b *backend) cleanupDismiss(ctx context.Context, req *logical.Request, d *f
 			break
 		}
 
-		if err := forget(ctx, req.Storage, o.key, rec); err != nil {
+		if err := forgetPair(ctx, req.Storage, o.key, rec.LinkedKey); err != nil {
 			return nil, err
 		}
 

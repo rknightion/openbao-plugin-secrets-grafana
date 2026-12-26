@@ -76,10 +76,57 @@ func getRecord(ctx context.Context, s logical.Storage, key string) (*cleanupReco
 	return getJSON[cleanupRecord](ctx, s, key)
 }
 
-// forget deletes a record and the one it is linked to.
-func forget(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) error {
+// linkedKey also finds a copy stored before a failed backlink write.
+// Check the link to the exact original, not just the name in the key.
+func linkedKey(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) (string, error) {
 	if rec.LinkedKey != "" {
-		if err := s.Delete(ctx, rec.LinkedKey); err != nil {
+		return rec.LinkedKey, nil
+	}
+
+	keys, err := s.List(ctx, cleanupPrefix)
+	if err != nil {
+		return "", err
+	}
+
+	for _, candidate := range keys {
+		_, name, _ := strings.Cut(candidate, "-")
+		if name != rec.Name {
+			continue
+		}
+
+		if due, ok := dueOf(candidate); !ok || due >= rec.Due {
+			continue
+		}
+
+		copyKey := cleanupPrefix + candidate
+		copyRec, err := getRecord(ctx, s, copyKey)
+		if err != nil {
+			return "", err
+		}
+
+		if copyRec != nil && copyRec.LinkedKey == key {
+			return copyKey, nil
+		}
+	}
+
+	return "", nil
+}
+
+// A successful lease retry may be the first request after a failed backlink.
+func forget(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) error {
+	linked, err := linkedKey(ctx, s, key, rec)
+	if err != nil {
+		return err
+	}
+
+	return forgetPair(ctx, s, key, linked)
+}
+
+// listOverdue already selects the earliest copy, so its callers can delete
+// the pair without scanning the queue again for each record.
+func forgetPair(ctx context.Context, s logical.Storage, key, linked string) error {
+	if linked != "" {
+		if err := s.Delete(ctx, linked); err != nil {
 			return err
 		}
 	}
@@ -95,28 +142,15 @@ func (b *backend) queueNow(ctx context.Context, s logical.Storage, key string, r
 		return nil
 	}
 
-	// A previous attempt may have stored the copy but failed to link the
-	// original back to it. Keep its first due time across lease retries.
-	due, err := b.listOverdue(ctx, s)
+	linked, err := linkedKey(ctx, s, key, rec)
 	if err != nil {
 		return err
 	}
 
-	for _, o := range due {
-		if o.name != rec.Name {
-			continue
-		}
+	if linked != "" {
+		rec.LinkedKey = linked
 
-		copyRec, err := getRecord(ctx, s, o.key)
-		if err != nil {
-			return err
-		}
-
-		if copyRec != nil && copyRec.LinkedKey == key {
-			rec.LinkedKey = o.key
-
-			return putJSON(ctx, s, key, rec)
-		}
+		return putJSON(ctx, s, key, rec)
 	}
 
 	early := *rec
@@ -453,7 +487,7 @@ func (b *backend) runRecord(ctx, limited context.Context, s logical.Storage, cfg
 
 		run.cleaned++
 
-		return true, forget(ctx, s, key, rec)
+		return true, forgetPair(ctx, s, key, rec.LinkedKey)
 	}
 
 	b.Logger().Warn("cleanup failed; will try again", "name", rec.Name, "error", err)
@@ -494,7 +528,7 @@ func (b *backend) giveUp(ctx context.Context, s logical.Storage, key string, rec
 	b.Logger().Error("giving up on a cleanup after 30 days; look for it by hand", "name", rec.Name, "place", rec.place())
 	run.gaveUp = append(run.gaveUp, rec.Name+" in "+rec.place())
 
-	return forget(ctx, s, key, rec)
+	return forgetPair(ctx, s, key, rec.LinkedKey)
 }
 
 // affectsAll reports whether a failure would meet every call to the same place.
