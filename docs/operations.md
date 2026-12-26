@@ -54,6 +54,8 @@ If the old token no longer works, create a new one in Grafana and write it to `g
 - Keep the schedule: supply `token`, `parent_identity` and `parent_token_name` for the new token.
 - Turn the schedule off: supply `token` and `rotation_period=0`. To turn it back on, set both new parent names along with a non-zero `rotation_period`.
 
+After upgrading, update any automation that writes a replacement token while scheduled rotation is on to use one of these options. A write without the new names or `rotation_period=0` is rejected.
+
 ## Check the parent
 
 ```sh
@@ -98,7 +100,7 @@ The repository has both:
 | --- | --- |
 | `OpenBaoGrafanaParentNotUsable` | The last parent check failed |
 | `OpenBaoGrafanaIssueFailing` | More than half of the requests for credentials fail |
-| `OpenBaoGrafanaCleanupOverdue` | Something should be gone from Grafana and is not |
+| `OpenBaoGrafanaCleanupOverdue` | Overdue cleanups remain tracked |
 | `OpenBaoGrafanaRotationLate` | The scheduled rotation is failing |
 | `OpenBaoGrafanaParentExpires` | The parent expires within a week, and no schedule will replace it |
 
@@ -130,7 +132,7 @@ If retries cannot help, check the Grafana instance, stack or region shown in the
 bao delete 'grafana/cleanup/<name>'
 ```
 
-Replace `<name>` with the exact name from the list. Dismissal stops retries and removes that cleanup from the overdue count. It does not delete anything in Grafana. The plugin logs the caller's OpenBao entity ID, or their OpenBao display name if they have no entity. Use the logged request ID to look up the caller in the OpenBao audit log.
+Replace `<name>` with the exact name from the list. Dismissal stops retries and removes that cleanup from the overdue count. It does not delete anything in Grafana. The warning log `dismissed overdue cleanup` includes `name`, `place`, `request_id` and the caller's OpenBao `entity_id`, or `display_name` if they have no entity. Use `request_id` to look up the caller in the OpenBao audit log.
 
 ## Problems
 

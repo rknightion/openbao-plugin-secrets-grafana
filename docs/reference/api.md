@@ -12,7 +12,7 @@ Paths are shown for a mount at `grafana`. A request with an unknown field gets H
 
 Read, write or delete. A write changes only the fields it names.
 
-| Field | Default | Meaning |
+| Setting | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `grafana` | `grafana` or `cloud`. Fixed once `config` exists |
 | `url` | `https://grafana.com/api` in `cloud` mode | Address of Grafana. Required in `grafana` mode. A path such as `https://example.com/grafana` is fine. Changing it needs `token` in the same write |
@@ -27,7 +27,7 @@ Read, write or delete. A write changes only the fields it names.
 | `include_caller_in_name` | `false` | Include part of the OpenBao caller's display name in new lease token names and identities created for the lease. See [`creds`](#grafanacredsname) for what it exposes |
 | `verify_connection` | `true` | Try the credential, and look up `parent_token_name`, before storing them. Not stored |
 
-Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. `rotation_period` needs both names, and `region` in `cloud` mode.
+Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. `rotation_period` needs both names, and `region` in `cloud` mode. See [Replace the parent by hand](../operations.md#replace-the-parent-by-hand) before writing a replacement token with a schedule enabled.
 
 Reads also show:
 
@@ -47,7 +47,9 @@ Read. Tries the parent credential in Grafana now, and fails if it is not usable.
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `rotation_due` | When the engine will replace it, with `rotation_period` |
 
-In `cloud` mode, a 403 when reading access policies means the parent cannot read policies in that region. Roles using an existing policy, cleanup of created policies and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new policies or service accounts. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
+In `grafana` mode, a 403 when reading service accounts makes the check fail. Roles using an existing account, cleanup of created accounts and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new accounts.
+
+In `cloud` mode, a 403 when reading access policies produces a warning: the parent cannot read policies in that region. Roles using an existing policy, cleanup of created policies and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new policies or service accounts. Without `region`, the check does not test access policy read permission. These permission warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
 
 ## `grafana/config/rotate-root`
 
@@ -140,7 +142,7 @@ Grafana Alloy 1.23 is a client that works. See [Give Alloy a credential](../quic
 
 ## `grafana/cleanup`
 
-List. Shows the credentials that should be gone from Grafana and are not, oldest first and at most 1000. Use `bao list -detailed grafana/cleanup` for the details:
+List. Shows the overdue cleanups still tracked by the engine, oldest first and at most 1000. Use `bao list -detailed grafana/cleanup` for the details:
 
 | Field | Meaning |
 | --- | --- |
