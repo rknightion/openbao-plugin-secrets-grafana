@@ -116,14 +116,16 @@ test-integration bao_version=bao_version grafana_version=grafana_version:
     fi
     password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     containers=()
-    trap 'docker stop "${containers[@]}" >/dev/null' EXIT
-    # The second one refuses tokens that live longer than a day.
-    urls=()
+    trap 'if [[ -n "${containers[0]:-}" ]]; then docker stop "${containers[@]}" >/dev/null; fi' EXIT
+    # Start both before either health check. The second caps token TTL at a day.
     for limit in -1 1; do
         container=$(GF_SECURITY_ADMIN_PASSWORD="$password" docker run --rm -d -p 127.0.0.1::3000 \
             -e GF_SECURITY_ADMIN_PASSWORD -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
             -e GF_SERVICE_ACCOUNTS_TOKEN_EXPIRATION_DAY_LIMIT="$limit" "grafana/grafana:{{ grafana_version }}")
         containers+=("$container")
+    done
+    urls=()
+    for container in "${containers[@]}"; do
         url="http://$(docker port "$container" 3000/tcp | head -n1)"
         curl --retry 60 --retry-delay 1 --retry-all-errors -fsS -o /dev/null "$url/api/health" 2>/dev/null
         urls+=("$url")
