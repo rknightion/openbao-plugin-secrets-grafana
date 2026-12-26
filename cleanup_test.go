@@ -41,7 +41,7 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 }
 
 func TestRetryAfterFailedCleanupLink(t *testing.T) {
-	for _, finish := range []string{"revoke", "dismiss"} {
+	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic"} {
 		t.Run(finish, func(t *testing.T) {
 			m := newMount(t).grafana()
 			m.write("role/r", map[string]any{"basic_role": "Viewer"})
@@ -65,6 +65,19 @@ func TestRetryAfterFailedCleanupLink(t *testing.T) {
 			m.wantRecords(2)
 
 			m.clock = m.clock.Add(time.Minute)
+			if finish == "immediate" || finish == "periodic" {
+				delete(m.fake.status, "DELETE identity")
+				if finish == "periodic" {
+					m.periodic()
+				} else if _, err := m.revoke(lease); err != nil {
+					t.Fatal(err)
+				}
+				m.wantNames("")
+				m.wantRecords(0)
+
+				return
+			}
+
 			if _, err := m.revoke(lease); err == nil {
 				t.Fatal("retry succeeded while Grafana still refused deletion")
 			}
