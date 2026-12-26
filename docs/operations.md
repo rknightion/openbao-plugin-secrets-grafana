@@ -33,7 +33,7 @@ A scheduled rotation deletes the old token two to three minutes later, so that r
 
 If a tool such as OpenTofu writes `config`, leave `token` and `parent_token_name` out of it once the engine rotates them. A tool that writes back the first token writes one that no longer exists.
 
-If you restore a backup of OpenBao from before a rotation, its parent token is gone from Grafana. Write a new one to `config`.
+If you restore a backup of OpenBao from before a rotation, its parent token is gone from Grafana. [Replace the parent by hand](#replace-the-parent-by-hand).
 
 ### Where Grafana limits token lifetimes
 
@@ -43,9 +43,16 @@ Grafana then refuses a parent with no expiry. Give the parent one, and a schedul
 bao write grafana/config rotation_period=240h parent_ttl=720h
 ```
 
-`parent_ttl` must be at least twice `rotation_period`, so that a failed rotation can be repeated for a full period. Use it only where Grafana demands an expiry. If OpenBao is down until the parent expires, the mount stops until you write a new token.
+`parent_ttl` must be at least twice `rotation_period`, so that a failed rotation can be repeated for a full period. Use it only where Grafana demands an expiry. If OpenBao is down until the parent expires, the mount stops until you [replace the parent by hand](#replace-the-parent-by-hand).
 
 If the parent that you made by hand expires sooner than the schedule expects, the engine rotates it half way to its expiry.
+
+### Replace the parent by hand
+
+If the old token no longer works, create a new one in Grafana and write it to `grafana/config`. Writing `token` clears the old parent names. If scheduled rotation is on, choose one of these options in the same write:
+
+- Keep the schedule: supply `token`, `parent_identity` and `parent_token_name` for the new token.
+- Turn the schedule off: supply `token` and `rotation_period=0`. To turn it back on, set both new parent names along with a non-zero `rotation_period`.
 
 ## Check the parent
 
@@ -58,7 +65,7 @@ This tries the parent credential in Grafana. If Grafana does not accept it, the 
 ## Move Grafana to another address
 
 1. Revoke the open leases: `bao lease revoke -prefix -sync grafana/creds`
-2. Write the new `url` with `token` in the same write.
+2. Write the new `url` with `token` in the same write. If scheduled rotation is on, follow [Replace the parent by hand](#replace-the-parent-by-hand) for the other settings.
 
 The engine never deletes at the new address what it created at the old one. It keeps those records, and finishes the work if `config` points back within 30 days.
 
@@ -119,7 +126,7 @@ It stops trying 30 days after the token has expired, and logs the name.
 
 | What you see | What to do |
 | --- | --- |
-| `HTTP 401` | The parent token is wrong, expired or deleted. Write a new one to `config` |
+| `HTTP 401` | The parent token is wrong, expired or deleted. [Replace the parent by hand](#replace-the-parent-by-hand) |
 | `HTTP 403` | The parent lacks a permission. See the quick start for [self-managed Grafana](quickstart-oss.md#1-make-the-parent-credential) or [Grafana Cloud](quickstart-cloud.md#1-make-the-parent-credential) |
 | `redirects are not followed` | Set `url` to the address in the message |
 | `the response is not the expected JSON` | `url` points at something other than Grafana, often a login page in front of it |

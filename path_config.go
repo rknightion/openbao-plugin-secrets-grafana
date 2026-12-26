@@ -403,6 +403,11 @@ func (c *config) mergeRotation(old *config, d *framework.FieldData, newToken boo
 	}
 
 	if c.RotationPeriod != 0 {
+		if newToken && !c.namesParent() {
+			return badRequest("writing token clears the previous parent names; scheduled rotation needs parent_identity and parent_token_name for the new token. " +
+				"Include both in this write or set rotation_period=0 to turn the schedule off")
+		}
+
 		if err := readyToRotate(c); err != nil {
 			return err
 		}
