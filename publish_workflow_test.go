@@ -1,7 +1,10 @@
 package grafanasecrets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,8 @@ type publishStep struct {
 	cond string
 	uses string
 	run  string
+	env  map[string]string
+	with map[string]string
 }
 
 func readPublishSteps(t *testing.T, yamlText string) []publishStep {
@@ -26,6 +31,7 @@ func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 	inStepsBlock := false
 	inMultilineRun := false
 	runColumn := 0
+	activeMap := ""
 
 	var result []publishStep
 	var active *publishStep
@@ -37,6 +43,7 @@ func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 		}
 		inMultilineRun = false
 		runColumn = 0
+		activeMap = ""
 	}
 
 	for _, line := range lines {
@@ -75,7 +82,10 @@ func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 
 		if indent == 6 && strings.HasPrefix(trimmed, "- ") {
 			commit()
-			active = &publishStep{}
+			active = &publishStep{
+				env:  make(map[string]string),
+				with: make(map[string]string),
+			}
 			applyStepField(active, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
 			continue
 		}
@@ -85,12 +95,32 @@ func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 		}
 
 		if indent == 8 {
-			if trimmed == "run: |" {
+			activeMap = ""
+			switch trimmed {
+			case "run: |":
 				inMultilineRun = true
 				runColumn = 10
-				continue
+			case "env:":
+				activeMap = "env"
+			case "with:":
+				activeMap = "with"
+			default:
+				applyStepField(active, trimmed)
 			}
-			applyStepField(active, trimmed)
+			continue
+		}
+
+		if indent == 10 && activeMap != "" {
+			if k, v, ok := strings.Cut(trimmed, ":"); ok {
+				k = strings.TrimSpace(k)
+				v = strings.TrimSpace(v)
+				switch activeMap {
+				case "env":
+					active.env[k] = v
+				case "with":
+					active.with[k] = v
+				}
+			}
 		}
 	}
 
@@ -183,16 +213,37 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 	if !ok {
 		t.Fatal("publish.yml missing 'Verify pushed image matches checksums.txt' step")
 	}
+	if verifyStep.id != "verify" {
+		t.Fatalf("Verify step id = %q, want %q", verifyStep.id, "verify")
+	}
 	if verifyStep.cond != "" {
 		t.Fatalf("Verify step must run unconditionally to validate existing GHCR images during partial recovery; got if = %q", verifyStep.cond)
+	}
+	const wantVerifyDigestExpr = "${{ steps.index.outputs.digest || steps.guard.outputs.image_digest }}"
+	if verifyStep.env["IMAGE_DIGEST"] != wantVerifyDigestExpr {
+		t.Fatalf("Verify step IMAGE_DIGEST = %q, want %q", verifyStep.env["IMAGE_DIGEST"], wantVerifyDigestExpr)
+	}
+
+	provIdx, _, ok := findStep(steps, "Check provenance would name the built commit")
+	if !ok {
+		t.Fatal("publish.yml missing 'Check provenance would name the built commit' step")
 	}
 
 	imgAttestIdx, imgAttestStep, ok := findStep(steps, "Attest image build provenance")
 	if !ok {
 		t.Fatal("publish.yml missing 'Attest image build provenance' step")
 	}
-	if !strings.Contains(imgAttestStep.cond, "steps.guard.outputs.publish_image == 'true'") {
-		t.Fatalf("Attest image build provenance must gate on publish_image; got if = %q", imgAttestStep.cond)
+	if imgAttestStep.cond != "steps.provenance.outputs.attest == 'true'" {
+		t.Fatalf("Attest image build provenance if = %q, want %q (must run during partial recovery when publish_image=false)", imgAttestStep.cond, "steps.provenance.outputs.attest == 'true'")
+	}
+	if imgAttestStep.with["subject-digest"] != "${{ steps.verify.outputs.digest }}" {
+		t.Fatalf("Attest image build provenance subject-digest = %q, want verified digest output", imgAttestStep.with["subject-digest"])
+	}
+	if imgAttestStep.with["push-to-registry"] != "true" {
+		t.Fatalf("Attest image build provenance push-to-registry = %q, want %q", imgAttestStep.with["push-to-registry"], "true")
+	}
+	if provIdx >= imgAttestIdx {
+		t.Fatalf("Provenance check (index %d) must run before image attestation (index %d)", provIdx, imgAttestIdx)
 	}
 
 	binAttestIdx, binAttestStep, ok := findStep(steps, "Attest binary build provenance")
@@ -247,6 +298,10 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 		"NOTICE",
 	}
 
+	const syntheticIndexManifest = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}` + "\n"
+	syntheticManifestSum := sha256.Sum256([]byte(syntheticIndexManifest))
+	syntheticManifestDigest := "sha256:" + hex.EncodeToString(syntheticManifestSum[:])
+
 	cases := []struct {
 		name              string
 		tag               string
@@ -255,9 +310,11 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 		ghViewExit        int
 		ghViewErr         string
 		dockerInspectExit int
+		dockerInspectBody string
 		dockerInspectErr  string
 		wantGuardErr      bool
 		wantPublishImage  string
+		wantImageDigest   string
 		wantUploadAssets  string
 		wantUploaded      []string
 	}{
@@ -287,6 +344,7 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			isDraft:           false,
 			existingAssets:    syntheticAssetContents(allAssets),
 			dockerInspectExit: 0,
+			dockerInspectBody: syntheticIndexManifest,
 			wantGuardErr:      true,
 		},
 		{
@@ -295,14 +353,17 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			isDraft:           false,
 			existingAssets:    syntheticAssetContents(allAssets),
 			dockerInspectExit: 0,
+			dockerInspectBody: syntheticIndexManifest,
 			wantGuardErr:      true,
 		},
 		{
-			name:              "partial recovery with existing GHCR tag and zero release assets",
+			name:              "partial recovery with existing GHCR tag and zero release assets recovers image digest and provenance",
 			tag:               "v0.5.0",
 			isDraft:           false,
 			dockerInspectExit: 0,
+			dockerInspectBody: syntheticIndexManifest,
 			wantPublishImage:  "false",
+			wantImageDigest:   syntheticManifestDigest,
 			wantUploadAssets:  "true",
 			wantUploaded:      allAssets,
 		},
@@ -315,7 +376,9 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 				"openbao-plugin-secrets-grafana_linux_arm64",
 			}),
 			dockerInspectExit: 0,
+			dockerInspectBody: syntheticIndexManifest,
 			wantPublishImage:  "false",
+			wantImageDigest:   syntheticManifestDigest,
 			wantUploadAssets:  "true",
 			wantUploaded:      []string{"checksums.txt", "LICENSE", "NOTICE"},
 		},
@@ -328,6 +391,22 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			dockerInspectErr:  "ERROR: failed to resolve source metadata: manifest unknown",
 			wantPublishImage:  "true",
 			wantUploadAssets:  "false",
+		},
+		{
+			name:              "partial recovery fails closed when existing GHCR manifest inspect returns non-JSON",
+			tag:               "v0.5.0",
+			isDraft:           false,
+			dockerInspectExit: 0,
+			dockerInspectBody: "not-a-json-manifest\n",
+			wantGuardErr:      true,
+		},
+		{
+			name:              "partial recovery fails closed when existing GHCR manifest inspect returns empty output",
+			tag:               "v0.5.0",
+			isDraft:           false,
+			dockerInspectExit: 0,
+			dockerInspectBody: "",
+			wantGuardErr:      true,
 		},
 		{
 			name:    "partial recovery fails when existing release asset differs from build",
@@ -356,6 +435,7 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			isDraft:           true,
 			existingAssets:    syntheticAssetContents(allAssets),
 			dockerInspectExit: 0,
+			dockerInspectBody: syntheticIndexManifest,
 			wantGuardErr:      true,
 		},
 		{
@@ -424,6 +504,7 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			writeStubBinaries(t, fakeBin)
 
 			uploadedLog := filepath.Join(tmp, "uploaded.log")
+			dockerPullsLog := filepath.Join(tmp, "docker_pulls.log")
 			ghOutput := filepath.Join(tmp, "github_output")
 			if err := os.WriteFile(ghOutput, nil, 0o600); err != nil {
 				t.Fatalf("touch github_output: %v", err)
@@ -443,10 +524,13 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 				"RELEASE_TAG="+tc.tag,
 				"FAKE_RELEASE_ASSETS_DIR="+releaseDir,
 				"FAKE_UPLOADED_LOG="+uploadedLog,
+				"FAKE_IMAGE_BIN_DIR="+distDir,
+				"FAKE_DOCKER_PULLS_LOG="+dockerPullsLog,
 				"FAKE_GH_VIEW_EXIT="+strconv.Itoa(tc.ghViewExit),
 				"FAKE_GH_VIEW_JSON="+string(viewPayload),
 				"FAKE_GH_VIEW_STDERR="+tc.ghViewErr,
 				"FAKE_DOCKER_INSPECT_EXIT="+strconv.Itoa(tc.dockerInspectExit),
+				"FAKE_DOCKER_INSPECT_BODY="+tc.dockerInspectBody,
 				"FAKE_DOCKER_INSPECT_STDERR="+tc.dockerInspectErr,
 			)
 
@@ -468,8 +552,43 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			if outputs["publish_image"] != tc.wantPublishImage {
 				t.Fatalf("publish_image = %q, want %q (output:\n%s)", outputs["publish_image"], tc.wantPublishImage, guardOut)
 			}
+			if outputs["image_digest"] != tc.wantImageDigest {
+				t.Fatalf("image_digest = %q, want %q (output:\n%s)", outputs["image_digest"], tc.wantImageDigest, guardOut)
+			}
 			if outputs["upload_assets"] != tc.wantUploadAssets {
 				t.Fatalf("upload_assets = %q, want %q (output:\n%s)", outputs["upload_assets"], tc.wantUploadAssets, guardOut)
+			}
+
+			if outputs["publish_image"] == "false" {
+				verifyOutput := filepath.Join(tmp, "verify_output")
+				if err := os.WriteFile(verifyOutput, nil, 0o600); err != nil {
+					t.Fatalf("touch verify_output: %v", err)
+				}
+				verifyCmd := exec.CommandContext(t.Context(), "bash", "-c", verifyStep.run)
+				verifyCmd.Dir = tmp
+				verifyCmd.Env = append(baseEnv,
+					"GITHUB_OUTPUT="+verifyOutput,
+					"IMAGE_DIGEST="+outputs["image_digest"],
+				)
+				verifyOut, err := verifyCmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("verify step failed during partial recovery: %v\noutput:\n%s", err, verifyOut)
+				}
+				verifyOutputs := loadGitHubOutput(t, verifyOutput)
+				if verifyOutputs["digest"] != tc.wantImageDigest {
+					t.Fatalf("verify digest output = %q, want %q (output:\n%s)", verifyOutputs["digest"], tc.wantImageDigest, verifyOut)
+				}
+				rawPulls, err := os.ReadFile(dockerPullsLog)
+				if err != nil {
+					t.Fatalf("read docker pulls log: %v", err)
+				}
+				wantPulls := strings.Join([]string{
+					"linux/amd64 ghcr.io/rknightion/openbao-plugin-secrets-grafana@" + tc.wantImageDigest,
+					"linux/arm64/v8 ghcr.io/rknightion/openbao-plugin-secrets-grafana@" + tc.wantImageDigest,
+				}, "\n") + "\n"
+				if string(rawPulls) != wantPulls {
+					t.Fatalf("docker pulls during partial recovery =\n%s\nwant:\n%s", rawPulls, wantPulls)
+				}
 			}
 
 			if outputs["upload_assets"] == "true" {
@@ -491,12 +610,55 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("verify step fails closed when image digest is missing or malformed", func(t *testing.T) {
+		t.Parallel()
+
+		for _, badDigest := range []string{"", "sha256:short", "v0.5.0"} {
+			tmp := t.TempDir()
+			verifyOutput := filepath.Join(tmp, "verify_output")
+			if err := os.WriteFile(verifyOutput, nil, 0o600); err != nil {
+				t.Fatalf("touch verify_output: %v", err)
+			}
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", verifyStep.run)
+			cmd.Dir = tmp
+			cmd.Env = append(os.Environ(),
+				"GITHUB_OUTPUT="+verifyOutput,
+				"IMAGE=ghcr.io/rknightion/openbao-plugin-secrets-grafana",
+				"IMAGE_DIGEST="+badDigest,
+			)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected verify step to reject IMAGE_DIGEST=%q, but it succeeded:\n%s", badDigest, out)
+			}
+		}
+	})
 }
 
 func syntheticAssetContents(names []string) map[string]string {
+	baseFiles := []string{
+		"openbao-plugin-secrets-grafana_linux_amd64",
+		"openbao-plugin-secrets-grafana_linux_arm64",
+		"LICENSE",
+		"NOTICE",
+	}
+	all := make(map[string]string, len(baseFiles)+1)
+	var checksumLines strings.Builder
+	for _, name := range baseFiles {
+		body := "synthetic-content-for-" + name + "\n"
+		all[name] = body
+		sum := sha256.Sum256([]byte(body))
+		fmt.Fprintf(&checksumLines, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+	}
+	all["checksums.txt"] = checksumLines.String()
+
 	contents := make(map[string]string, len(names))
 	for _, name := range names {
-		contents[name] = "synthetic-content-for-" + name + "\n"
+		if body, ok := all[name]; ok {
+			contents[name] = body
+		} else {
+			contents[name] = "synthetic-content-for-" + name + "\n"
+		}
 	}
 	return contents
 }
@@ -585,14 +747,63 @@ esac
 
 	dockerScript := `#!/usr/bin/env bash
 set -euo pipefail
-if [ "${1:-}" = "buildx" ] && [ "${2:-}" = "imagetools" ] && [ "${3:-}" = "inspect" ]; then
-  if [ "${FAKE_DOCKER_INSPECT_EXIT:-0}" -ne 0 ]; then
-    printf '%s\n' "${FAKE_DOCKER_INSPECT_STDERR:-}" >&2
-    exit "${FAKE_DOCKER_INSPECT_EXIT}"
-  fi
-  printf '{}\n'
-  exit 0
-fi
+case "${1:-}" in
+  buildx)
+    if [ "${2:-}" = "imagetools" ] && [ "${3:-}" = "inspect" ]; then
+      if [ "${FAKE_DOCKER_INSPECT_EXIT:-0}" -ne 0 ]; then
+        printf '%s\n' "${FAKE_DOCKER_INSPECT_STDERR:-}" >&2
+        exit "${FAKE_DOCKER_INSPECT_EXIT}"
+      fi
+      printf '%s' "${FAKE_DOCKER_INSPECT_BODY:-}"
+      exit 0
+    fi
+    ;;
+  pull)
+    platform=""
+    ref=""
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --platform) platform="$2"; shift 2 ;;
+        *) ref="$1"; shift ;;
+      esac
+    done
+    printf '%s %s\n' "$platform" "$ref" >> "${FAKE_DOCKER_PULLS_LOG}"
+    exit 0
+    ;;
+  create)
+    platform=""
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --platform) platform="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf 'fake-cid-%s\n' "${platform//\//-}"
+    exit 0
+    ;;
+  cp)
+    src="${2:-}"
+    dst="${3:-}"
+    case "$src" in
+      fake-cid-linux-amd64:/openbao-plugin-secrets-grafana)
+        cp "${FAKE_IMAGE_BIN_DIR}/openbao-plugin-secrets-grafana_linux_amd64" "$dst"
+        ;;
+      fake-cid-linux-arm64-v8:/openbao-plugin-secrets-grafana)
+        cp "${FAKE_IMAGE_BIN_DIR}/openbao-plugin-secrets-grafana_linux_arm64" "$dst"
+        ;;
+      *)
+        echo "unexpected docker cp source: $src" >&2
+        exit 2
+        ;;
+    esac
+    exit 0
+    ;;
+  rm)
+    exit 0
+    ;;
+esac
 echo "unexpected docker command: $*" >&2
 exit 2
 `
