@@ -348,6 +348,7 @@ One registry for each mount. Prefix `openbao_grafana_`.
 | `rotate_total` | `outcome` |
 | `upstream_requests_total` | `operation` (the names in Contract 1), `status`: `2xx`, `3xx`, `4xx`, `429`, `5xx`, `error` |
 | `cleanup_overdue` (gauge) | none; names with a due record left after the last run or dismissal, skipped ones included. A record and its copy count once |
+| `parent_retirement_overdue` (gauge) | none; 1 if the last cleanup run left a previous parent due for deletion, otherwise 0. The cleanup list marks a pending parent with `retiring_parent`, separately from the overdue cleanup count |
 | `parent_usable` (gauge) | none; 1 or 0, from the last check. A `grafana` parent that may not read service accounts counts as 0. Absent until the first check |
 | `parent_rotation_due_timestamp_seconds`, `parent_expiry_timestamp_seconds` (gauges) | none; absent when they do not apply |
 | `build_info` | `version`, `revision` |

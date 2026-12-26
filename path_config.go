@@ -394,6 +394,10 @@ func mergeConfig(old *config, d *framework.FieldData, now time.Time) (*config, [
 		}
 	}
 
+	if newToken && cfg.Retiring != nil {
+		warnings = append(warnings, "parent token "+cfg.Retiring.TokenName+" is pending deletion; if you restored it, set parent_identity and parent_token_name in the same write as token")
+	}
+
 	return cfg, warnings, nil
 }
 

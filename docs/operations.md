@@ -99,6 +99,7 @@ The repository has both:
 | `OpenBaoGrafanaParentNotUsable` | The last parent check failed |
 | `OpenBaoGrafanaIssueFailing` | More than half of the requests for credentials fail |
 | `OpenBaoGrafanaCleanupOverdue` | Something should be gone from Grafana and is not |
+| `OpenBaoGrafanaParentRetirementOverdue` | The previous parent token is still awaiting deletion five minutes after the engine reported it overdue |
 | `OpenBaoGrafanaRotationLate` | The scheduled rotation is failing |
 | `OpenBaoGrafanaParentExpires` | The parent expires within a week, and no schedule will replace it |
 
@@ -120,7 +121,9 @@ bao write -f grafana/cleanup/retry
 
 If `skipped` is not 0 and nothing else is wrong, run it again. After one error that could affect a whole Grafana, the engine leaves the rest for the next run.
 
-It stops trying 30 days after the token has expired, and logs the name.
+For leased credentials the engine stops trying 30 days after the token has expired, and logs the name.
+
+A previous parent token appears as `retiring_parent` in the detailed list and as `retiring_token_name` in `config` and `config/check`. It has no retry deadline. Check the `errors` from `cleanup/retry` and confirm the new parent can delete tokens. If you restore the previous token, supply its `parent_identity` and `parent_token_name` in the same write as `token` so the engine recognises it as the current parent.
 
 ### Dismiss one overdue cleanup
 

@@ -12,14 +12,15 @@ const metricPrefix = "openbao_grafana_"
 // metrics has its own registry, so that mounts sharing one plugin process do
 // not mix. Labels never hold names: the metrics path needs no login.
 type metrics struct {
-	registry *prometheus.Registry
-	issue    *prometheus.CounterVec
-	revoke   *prometheus.CounterVec
-	cleanup  *prometheus.CounterVec
-	rotate   *prometheus.CounterVec
-	requests *prometheus.CounterVec
-	overdue  prometheus.Gauge
-	// These two have no labels. They are vectors so that they can be absent.
+	registry          *prometheus.Registry
+	issue             *prometheus.CounterVec
+	revoke            *prometheus.CounterVec
+	cleanup           *prometheus.CounterVec
+	rotate            *prometheus.CounterVec
+	requests          *prometheus.CounterVec
+	overdue           prometheus.Gauge
+	retirementOverdue prometheus.Gauge
+	// These have no labels. They are vectors so that they can be absent.
 	rotationDue  *prometheus.GaugeVec
 	parentExpiry *prometheus.GaugeVec
 	usable       *prometheus.GaugeVec
@@ -45,6 +46,10 @@ func newMetrics(version, commit string) *metrics {
 			Name: metricPrefix + "cleanup_overdue",
 			Help: "Overdue cleanups still tracked after the last run or dismissal.",
 		}),
+		retirementOverdue: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: metricPrefix + "parent_retirement_overdue",
+			Help: "Whether an old parent token was still due for deletion after the last cleanup run, 1 or 0.",
+		}),
 		rotationDue:  gauge("parent_rotation_due_timestamp_seconds", "When the parent token is due to be replaced. Absent without rotation_period."),
 		usable:       gauge("parent_usable", "Whether Grafana accepted the parent token at the last check, 1 or 0. Absent until the first check."),
 		parentExpiry: gauge("parent_expiry_timestamp_seconds", "When the parent token expires. Absent if it does not, or if that is not known."),
@@ -56,7 +61,7 @@ func newMetrics(version, commit string) *metrics {
 	}, []string{"version", "revision"})
 	build.WithLabelValues(version, commit).Set(1)
 
-	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, m.usable, m.rotationDue, m.parentExpiry, build)
+	m.registry.MustRegister(m.issue, m.revoke, m.cleanup, m.rotate, m.requests, m.overdue, m.retirementOverdue, m.usable, m.rotationDue, m.parentExpiry, build)
 
 	return m
 }
