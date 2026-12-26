@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -222,14 +221,7 @@ func startBao(t *testing.T) *api.Client {
 
 	dir := t.TempDir()
 	checksum := buildPlugin(t, dir)
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	address := listener.Addr().String()
-	_ = listener.Close()
+	address := freeAddress(t)
 
 	var logs bytes.Buffer
 
@@ -283,6 +275,8 @@ func eventually(t *testing.T, limit time.Duration, what string, ready func() boo
 }
 
 func TestPlugin(t *testing.T) {
+	t.Parallel()
+
 	g := grafana{T: t, url: strings.TrimRight(requireEnv(t, "GRAFANA_URL"), "/"), password: requireEnv(t, "GRAFANA_ADMIN_PASSWORD")}
 	bao := startBao(t)
 
@@ -530,6 +524,8 @@ func TestPlugin(t *testing.T) {
 
 // TestLifetimeLimit uses a Grafana that refuses tokens without an expiry.
 func TestLifetimeLimit(t *testing.T) {
+	t.Parallel()
+
 	g := grafana{
 		T: t, url: strings.TrimRight(requireEnv(t, "GRAFANA_LIMITED_URL"), "/"), password: requireEnv(t, "GRAFANA_ADMIN_PASSWORD"),
 		tokenSeconds: 240,

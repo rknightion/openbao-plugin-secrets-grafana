@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,16 +37,28 @@ func (n node) state() string {
 	}
 }
 
+// Keep parallel fixtures from picking the same address while Bao is starting.
+var fixtureAddresses sync.Map
+
 func freeAddress(t *testing.T) string {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close() //nolint:errcheck // nothing to do about it
+	for {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	return listener.Addr().String()
+		address := listener.Addr().String()
+		_, taken := fixtureAddresses.LoadOrStore(address, struct{}{})
+		_ = listener.Close()
+
+		if !taken {
+			t.Cleanup(func() { fixtureAddresses.Delete(address) })
+
+			return address
+		}
+	}
 }
 
 // startNode starts a server with Raft storage. It joins leader, if one is given.
@@ -168,6 +181,9 @@ func startCluster(t *testing.T) []node {
 
 // TestCluster uses the engine through standbys, and across a change of leader.
 func TestCluster(t *testing.T) {
+	t.Parallel()
+
+	// TestPlugin shares this Grafana, but does not use cluster accounts or roles.
 	g := grafana{T: t, url: strings.TrimRight(requireEnv(t, "GRAFANA_URL"), "/"), password: requireEnv(t, "GRAFANA_ADMIN_PASSWORD")}
 	brokerID, parent := g.account("cluster-broker", "Admin")
 	nodes := startCluster(t)
