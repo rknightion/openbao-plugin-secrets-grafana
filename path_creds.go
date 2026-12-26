@@ -167,6 +167,7 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 
 	rec := &cleanupRecord{Name: newName(stem), URL: cfg.URL, target: t}
 
+	var stack *cloudStack
 	if existing := r.attached(); existing != "" {
 		identity, err := c.findIdentity(ctx, t, existing)
 		if err != nil {
@@ -183,8 +184,14 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 
 		rec.IdentityID = identity.ID
 		r.Realms = identity.Realms
-	} else if r.Realms, err = c.resolveRealms(ctx, r.Realms); err != nil {
-		return nil, err
+	} else if len(r.Realms) > 0 {
+		resolved, stacks, err := c.resolveRealms(ctx, r.Realms)
+		if err != nil {
+			return nil, err
+		}
+
+		r.Realms = resolved
+		stack = stacks[onlyStack(resolved)]
 	}
 
 	g, err := b.prepareGrants(ctx, s, cfg, c, r, t)
@@ -194,10 +201,6 @@ func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *
 
 	if g != nil {
 		defer g.release()
-	}
-
-	var stack *cloudStack
-	if g != nil {
 		stack = g.stack
 	}
 

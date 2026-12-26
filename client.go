@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -343,17 +344,11 @@ func (c *client) deleteIdentity(ctx context.Context, t target, id string) error 
 // findToken looks for a token of an identity by its exact name, expired tokens
 // included.
 func (c *client) findToken(ctx context.Context, t target, identityID, name string) (*object, error) {
-	var (
-		tokens []object
-		err    error
-	)
-
 	if t.Type == typeAccessPolicy {
-		tokens, err = c.policyTokens(ctx, t.Region, identityID)
-	} else {
-		tokens, err = c.accountTokens(ctx, t.Stack, identityID)
+		return findCloud(c.policyTokenItems(ctx, t.Region, identityID), name)
 	}
 
+	tokens, err := c.accountTokens(ctx, t.Stack, identityID)
 	if err != nil {
 		return nil, err
 	}
@@ -515,6 +510,10 @@ type identified struct {
 	Realms    []realm `json:"realms"`
 }
 
+func (item identified) object() *object {
+	return &object{ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive", Expires: unixTime(item.ExpiresAt), Realms: item.Realms}
+}
+
 func regionQuery(region string) url.Values {
 	return url.Values{"region": {region}}
 }
@@ -523,15 +522,23 @@ func (c *client) findPolicy(ctx context.Context, region, name string) (*object, 
 	query := regionQuery(region)
 	query.Set("name", name)
 
-	policies, err := c.listCloud(ctx, "find_policy", "/v1/accesspolicies", query)
-	if err != nil {
-		return nil, err
-	}
-
-	return byName(policies, name), nil
+	return findCloud(c.listCloud(ctx, "find_policy", "/v1/accesspolicies", query), name)
 }
 
 func (c *client) policyTokens(ctx context.Context, region, policyID string) ([]object, error) {
+	var tokens []object
+	for item, err := range c.policyTokenItems(ctx, region, policyID) {
+		if err != nil {
+			return nil, err
+		}
+
+		tokens = append(tokens, *item.object())
+	}
+
+	return tokens, nil
+}
+
+func (c *client) policyTokenItems(ctx context.Context, region, policyID string) iter.Seq2[identified, error] {
 	query := regionQuery(region)
 	query.Set("accessPolicyId", policyID)
 	query.Set("includeExpired", "true")
@@ -539,46 +546,70 @@ func (c *client) policyTokens(ctx context.Context, region, policyID string) ([]o
 	return c.listCloud(ctx, "list_policy_tokens", "/v1/tokens", query)
 }
 
-func (c *client) listCloud(ctx context.Context, operation, path string, query url.Values) ([]object, error) {
-	var objects []object
-
-	query.Set("pageSize", policyPageSize)
-
-	for {
-		var out struct {
-			Items    []identified `json:"items"`
-			Metadata struct {
-				Pagination struct {
-					PageCursor string `json:"pageCursor"`
-					NextPage   string `json:"nextPage"`
-				} `json:"pagination"`
-			} `json:"metadata"`
-		}
-
-		if err := c.do(ctx, operation, http.MethodGet, path, query, nil, &out); err != nil {
+// findCloud returns a miss only after every page has been read successfully.
+func findCloud(items iter.Seq2[identified, error], name string) (*object, error) {
+	for item, err := range items {
+		if err != nil {
 			return nil, err
 		}
 
-		if out.Items == nil {
-			return nil, &apiError{Operation: operation, Message: "the response has no items; check url"}
+		if item.Name == name {
+			return item.object(), nil
 		}
+	}
 
-		for _, item := range out.Items {
-			objects = append(objects, object{
-				ID: item.ID, Name: item.Name, Disabled: item.Status == "inactive", Expires: unixTime(item.ExpiresAt), Realms: item.Realms,
-			})
+	return nil, nil
+}
+
+func (c *client) listCloud(ctx context.Context, operation, path string, query url.Values) iter.Seq2[identified, error] {
+	return func(yield func(identified, error) bool) {
+		query.Set("pageSize", policyPageSize)
+		query.Del("pageCursor")
+		seen := make(map[string]struct{})
+
+		for {
+			var out struct {
+				Items    []identified `json:"items"`
+				Metadata struct {
+					Pagination struct {
+						PageCursor string `json:"pageCursor"`
+						NextPage   string `json:"nextPage"`
+					} `json:"pagination"`
+				} `json:"metadata"`
+			}
+
+			if err := c.do(ctx, operation, http.MethodGet, path, query, nil, &out); err != nil {
+				yield(identified{}, err)
+
+				return
+			}
+
+			if out.Items == nil {
+				yield(identified{}, &apiError{Operation: operation, Message: "the response has no items; check url"})
+
+				return
+			}
+
+			for _, item := range out.Items {
+				if !yield(item, nil) {
+					return
+				}
+			}
+
+			next := out.Metadata.Pagination
+			if next.NextPage == "" {
+				return
+			}
+
+			if _, repeated := seen[next.PageCursor]; next.PageCursor == "" || repeated {
+				yield(identified{}, incomplete(operation))
+
+				return
+			}
+
+			seen[next.PageCursor] = struct{}{}
+			query.Set("pageCursor", next.PageCursor)
 		}
-
-		next := out.Metadata.Pagination
-		if next.NextPage == "" {
-			return objects, nil
-		}
-
-		if next.PageCursor == "" || next.PageCursor == query.Get("pageCursor") {
-			return nil, incomplete(operation)
-		}
-
-		query.Set("pageCursor", next.PageCursor)
 	}
 }
 

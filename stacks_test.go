@@ -106,3 +106,24 @@ func TestSlugsInRealms(t *testing.T) {
 
 	m.wantRecords(1)
 }
+
+func TestPolicyStackLookupUsesResolvedRealm(t *testing.T) {
+	for name, realms := range map[string]string{
+		"single slug": slugRealm,
+		"repeated slug": `[
+			{"type":"stack","identifier":"example","labelPolicies":[{"selector":"{job=\"one\"}"}]},
+			{"type":"stack","identifier":"example","labelPolicies":[{"selector":"{job=\"two\"}"}]}
+		]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMount(t).cloud()
+			m.write("role/r", createPolicyRole(realms))
+			data := m.issue("r").Data
+			if data["stack_id"] != "123456" || data["prometheus_url"] != "https://prometheus.example.com" {
+				t.Errorf("stack ID %v, Prometheus URL %v", data["stack_id"], data["prometheus_url"])
+			}
+
+			m.wantMetric(`openbao_grafana_upstream_requests_total{operation="find_stack",status="2xx"} 1`)
+		})
+	}
+}

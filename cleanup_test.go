@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,6 +267,106 @@ func TestASearchThatIsCutShortProvesNothing(t *testing.T) {
 			m.wantNames("example")
 			m.wantNames(place, "writer")
 			m.wantRecords(0)
+		})
+	}
+}
+
+func TestCloudCleanupStopsAtExactMatch(t *testing.T) {
+	for _, kind := range []string{"policy", "token"} {
+		t.Run(kind, func(t *testing.T) {
+			m := newMount(t).cloud()
+			var keep []string
+			var lease *logical.Response
+			if kind == "policy" {
+				m.write("role/r", createPolicyRole(stackRealm))
+				lease = m.issue("r")
+				other := lease.Data["token_name"].(string) + "-other"
+				m.fake.seed(place, other)
+				keep = []string{other}
+			} else {
+				writer := m.fake.seed(place, "writer")
+				m.write("role/r", map[string]any{"credential_type": "access_policy_token", "access_policy": "writer"})
+				lease = m.issue("r")
+				other := lease.Data["token_name"].(string) + "-other"
+				writer.Tokens = append(writer.Tokens, &fakeToken{ID: "123456", Name: other})
+				keep = []string{"writer", "writer/" + other}
+			}
+
+			m.fake.pageSize = 1
+			before := m.fake.callCount()
+			if _, err := m.revoke(lease); err != nil {
+				t.Fatal(err)
+			}
+			m.wantNames(place, keep...)
+			m.wantRecords(0)
+			if got := m.fake.callCount() - before; got != 2 {
+				t.Errorf("revocation made %d requests, want one list and one delete", got)
+			}
+		})
+	}
+}
+
+func TestCloudTokenLookupMissTraversesPages(t *testing.T) {
+	for _, variant := range []string{"complete", "stalled", "cycle"} {
+		t.Run(variant, func(t *testing.T) {
+			type page struct{ cursor, name, next string }
+			pages := []page{{"", "wanted-other", "second"}, {"second", "also-wanted", ""}}
+			switch variant {
+			case "stalled":
+				pages[1].next = "second"
+			case "cycle":
+				pages[1].next = "third"
+				pages = append(pages, page{"third", "wanted-next", "second"})
+			}
+
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/tokens" || q.Get("includeExpired") != "true" || q.Get("accessPolicyId") != "policy-id" {
+					complain(w, http.StatusBadRequest, "expected a token list including expired tokens")
+
+					return
+				}
+
+				i := int(requests.Add(1)) - 1
+				if i >= len(pages) || q.Get("pageCursor") != pages[i].cursor {
+					complain(w, http.StatusBadRequest, "unexpected page cursor")
+
+					return
+				}
+
+				metadata := map[string]any{}
+				if next := pages[i].next; next != "" {
+					metadata["pagination"] = map[string]string{"pageCursor": next, "nextPage": "/v1/next"}
+				}
+				name := pages[i].name
+
+				reply(w, http.StatusOK, map[string]any{
+					"items": []map[string]string{{"id": name, "name": name}}, "metadata": metadata,
+				})
+			}))
+			t.Cleanup(server.Close)
+			c, err := newBackend("example", "example").newClient(&config{URL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			target := target{Type: typeAccessPolicy, Region: "example-region"}
+			found, err := c.findToken(t.Context(), target, "policy-id", "wanted")
+			if found != nil || variant == "complete" && err != nil || variant != "complete" && (err == nil || !strings.Contains(err.Error(), "incomplete list")) {
+				t.Errorf("%s search: found %v, error %v", variant, found, err)
+			}
+			if got := int(requests.Load()); got != len(pages) {
+				t.Fatalf("search made %d requests, want %d", got, len(pages))
+			}
+
+			if variant == "complete" {
+				requests.Store(0)
+				tokens, err := c.policyTokens(t.Context(), target.Region, "policy-id")
+				if err != nil || len(tokens) != 2 || tokens[0].Name != "wanted-other" || tokens[1].Name != "also-wanted" {
+					t.Errorf("full token list: got %v, %v", tokens, err)
+				}
+			}
 		})
 	}
 }
