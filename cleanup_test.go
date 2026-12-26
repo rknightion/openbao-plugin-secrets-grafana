@@ -1,6 +1,7 @@
 package grafanasecrets
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -40,8 +41,14 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 	}
 }
 
+type unavailableCleanupList struct{ logical.Storage }
+
+func (unavailableCleanupList) List(context.Context, string) ([]string, error) {
+	return nil, logical.ErrReadOnly
+}
+
 func TestRetryAfterFailedCleanupLink(t *testing.T) {
-	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic"} {
+	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic", "storage error"} {
 		t.Run(finish, func(t *testing.T) {
 			m := newMount(t).grafana()
 			m.write("role/r", map[string]any{"basic_role": "Viewer"})
@@ -65,6 +72,21 @@ func TestRetryAfterFailedCleanupLink(t *testing.T) {
 			m.wantRecords(2)
 
 			m.clock = m.clock.Add(time.Minute)
+			if finish == "storage error" {
+				delete(m.fake.status, "DELETE identity")
+				_, err := m.b.HandleRequest(t.Context(), &logical.Request{
+					Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: unavailableCleanupList{m.storage},
+				})
+				if err != logical.ErrReadOnly {
+					t.Fatalf("revoke: got %v, want read-only error", err)
+				}
+				m.wantRecords(2)
+				m.periodic()
+				m.wantRecords(0)
+
+				return
+			}
+
 			if finish == "immediate" || finish == "periodic" {
 				delete(m.fake.status, "DELETE identity")
 				if finish == "periodic" {
