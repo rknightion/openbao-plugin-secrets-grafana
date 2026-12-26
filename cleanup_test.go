@@ -40,6 +40,53 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 	}
 }
 
+func TestRetryAfterFailedCleanupLink(t *testing.T) {
+	for _, finish := range []string{"revoke", "dismiss"} {
+		t.Run(finish, func(t *testing.T) {
+			m := newMount(t).grafana()
+			m.write("role/r", map[string]any{"basic_role": "Viewer"})
+			lease := m.issue("r")
+			name := lease.Data["token_name"].(string)
+			m.fake.status["DELETE identity"] = http.StatusForbidden
+
+			refused := false
+			m.storage.refusePut = func(key string) error {
+				if key == lease.Secret.InternalData["cleanup_key"] {
+					refused = true
+					return logical.ErrReadOnly
+				}
+
+				return nil
+			}
+			if _, err := m.revoke(lease); err == nil || !refused {
+				t.Fatalf("revoke: %v, refused link: %v", err, refused)
+			}
+			m.storage.refusePut = nil
+			m.wantRecords(2)
+
+			m.clock = m.clock.Add(time.Minute)
+			if _, err := m.revoke(lease); err == nil {
+				t.Fatal("retry succeeded while Grafana still refused deletion")
+			}
+			if got := m.overdue(); len(got) != 1 || got[name]["overdue_since"] != "2026-01-01T12:00:00Z" {
+				t.Fatalf("overdue after retry: %v", got)
+			}
+
+			if finish == "dismiss" {
+				m.do(logical.DeleteOperation, "cleanup/"+name, nil)
+				m.wantNames("", name)
+			} else {
+				delete(m.fake.status, "DELETE identity")
+				if _, err := m.revoke(lease); err != nil {
+					t.Fatal(err)
+				}
+				m.wantNames("")
+			}
+			m.wantRecords(0)
+		})
+	}
+}
+
 func TestOneBrokenStackDoesNotStopTheOthers(t *testing.T) {
 	m := newMount(t).cloud()
 
