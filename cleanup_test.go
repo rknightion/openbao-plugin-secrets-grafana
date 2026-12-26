@@ -74,7 +74,7 @@ func TestRetryAfterFailedCleanupLink(t *testing.T) {
 
 			if finish == "dismiss" {
 				m.do(logical.DeleteOperation, "cleanup/"+name, nil)
-				m.wantNames("", name)
+				m.wantNames("", name, name+"/"+name)
 			} else {
 				delete(m.fake.status, "DELETE identity")
 				if _, err := m.revoke(lease); err != nil {
