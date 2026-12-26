@@ -9,8 +9,11 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: Grafana does not accept the parent credential of {{ $labels.job }}
-          description: The mount cannot issue or revoke anything. "bao read grafana/config/check" says why. Write a new token to config if the old one is gone.
+          summary: The Grafana parent credential check failed for {{ $labels.job }}
+          description: >-
+            Run "bao read grafana/config/check" to see what failed.
+            If the old token is gone, write a new token to config. If scheduled rotation is on,
+            also supply parent_identity and parent_token_name for the new token, or set rotation_period=0.
 
       - alert: OpenBaoGrafanaIssueFailing
         expr: |

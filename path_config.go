@@ -39,6 +39,8 @@ type config struct {
 	ParentTokenName string    `json:"parent_token_name,omitempty"`
 	Retiring        *retiring `json:"retiring,omitempty"`
 
+	IncludeCallerInName bool `json:"include_caller_in_name,omitempty"`
+
 	// All in seconds. The last two are Unix times, and 0 means none.
 	RotationPeriod     int64 `json:"rotation_period,omitempty"`
 	ParentTTL          int64 `json:"parent_ttl,omitempty"`
@@ -142,6 +144,10 @@ func (b *backend) pathConfig() *framework.Path {
 				Type:        framework.TypeDurationSecond,
 				Description: "Expiry of parent tokens that the engine creates. 0 (default) means none. At least one hour, and at least twice rotation_period. For a Grafana that limits token lifetimes.",
 			},
+			"include_caller_in_name": {
+				Type:        framework.TypeBool,
+				Description: "Include part of the caller's OpenBao display name in names created for leases. Off by default.",
+			},
 			"verify_connection": {
 				Type:        framework.TypeBool,
 				Default:     true,
@@ -165,15 +171,16 @@ func (b *backend) configRead(ctx context.Context, req *logical.Request, _ *frame
 	}
 
 	data := map[string]any{
-		"mode":              cfg.Mode,
-		"url":               cfg.URL,
-		"token_set":         cfg.Token != "",
-		"ca_cert":           cfg.CACert,
-		"tls_min_version":   cfg.TLSMinVersion,
-		"parent_identity":   cfg.ParentIdentity,
-		"parent_token_name": cfg.ParentTokenName,
-		"rotation_period":   cfg.RotationPeriod,
-		"parent_ttl":        cfg.ParentTTL,
+		"mode":                   cfg.Mode,
+		"url":                    cfg.URL,
+		"token_set":              cfg.Token != "",
+		"ca_cert":                cfg.CACert,
+		"tls_min_version":        cfg.TLSMinVersion,
+		"parent_identity":        cfg.ParentIdentity,
+		"parent_token_name":      cfg.ParentTokenName,
+		"rotation_period":        cfg.RotationPeriod,
+		"parent_ttl":             cfg.ParentTTL,
+		"include_caller_in_name": cfg.IncludeCallerInName,
 	}
 
 	for name, at := range map[string]int64{
@@ -370,6 +377,10 @@ func mergeConfig(old *config, d *framework.FieldData, now time.Time) (*config, [
 		}
 	}
 
+	if v, ok := d.GetOk("include_caller_in_name"); ok {
+		cfg.IncludeCallerInName = v.(bool)
+	}
+
 	if err := cfg.mergeRotation(old, d, newToken, now); err != nil {
 		return nil, nil, err
 	}
@@ -403,6 +414,11 @@ func (c *config) mergeRotation(old *config, d *framework.FieldData, newToken boo
 	}
 
 	if c.RotationPeriod != 0 {
+		if newToken && !c.namesParent() {
+			return badRequest("writing token clears the previous parent names; scheduled rotation needs parent_identity and parent_token_name for the new token. " +
+				"Include both in this write or set rotation_period=0 to turn the schedule off")
+		}
+
 		if err := readyToRotate(c); err != nil {
 			return err
 		}

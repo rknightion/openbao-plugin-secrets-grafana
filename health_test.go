@@ -113,13 +113,60 @@ func TestPeriodicCheck(t *testing.T) {
 	}
 }
 
-// The warning must not promise a permission that nothing checked.
-func TestCheckWithoutPolicyAccess(t *testing.T) {
-	m := newMount(t).cloud()
+func TestCheckWithoutServiceAccountRead(t *testing.T) {
+	m := newMount(t)
+	m.fake.seed("", "existing")
 	m.fake.status["GET identity"] = http.StatusForbidden
 
-	warnings := strings.Join(m.do(logical.ReadOperation, "config/check", nil).Warnings, "\n")
-	for _, want := range []string{"cannot issue access policy tokens", "was not checked"} {
+	resp := m.write("config", map[string]any{"url": m.fake.URL, "token": parentValue})
+	m.refuse("config", map[string]any{"token": "wrong"}, "HTTP 401")
+	m.write("role/existing", map[string]any{"service_account": "existing"})
+	m.write("role/new", map[string]any{"basic_role": "Viewer"})
+
+	_, err := m.try(logical.ReadOperation, "config/check", nil)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("config/check: got %v, want a failed service account read", err)
+	}
+	m.wantMetric("openbao_grafana_parent_usable 0")
+
+	if _, err := m.try(logical.ReadOperation, "creds/existing", nil); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("issuing for the existing account: got %v, want a failed service account read", err)
+	}
+	lease := m.issue("new")
+	name := lease.Data["token_name"].(string)
+	m.wantNames("", "existing", name, name+"/"+name)
+
+	for source, message := range map[string]string{"config write": strings.Join(resp.Warnings, "\n"), "config/check": err.Error()} {
+		if strings.Contains(message, "cannot issue tokens") {
+			t.Errorf("%s incorrectly rules out token issuance: %s", source, message)
+		}
+		for _, want := range []string{"cannot read service accounts", "roles using an existing account, cleanup of created accounts and parent rotation will fail", "Whether it can issue tokens for new accounts was not checked"} {
+			if !strings.Contains(message, want) {
+				t.Errorf("%s: got %q, want it to mention %q", source, message, want)
+			}
+		}
+	}
+}
+
+// Denying policy reads does not prevent a role from creating a policy and token.
+func TestCheckWithoutPolicyAccess(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/r", map[string]any{
+		"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": stackRealm,
+	})
+	m.fake.status["GET identity"] = http.StatusForbidden
+
+	warn := m.do(logical.ReadOperation, "config/check", nil).Warnings
+	lease := m.issue("r")
+	name := lease.Data["token_name"].(string)
+	m.wantNames(place, name, name+"/"+name)
+
+	warnings := strings.Join(warn, "\n")
+	if strings.Contains(warnings, "cannot issue access policy tokens") {
+		t.Errorf("warning incorrectly rules out access policy token issuance: %s", warnings)
+	}
+
+	for _, want := range []string{"cannot read access policies", "roles using an existing policy, cleanup of created policies and parent rotation will fail", "Whether it can issue tokens for new policies or service accounts was not checked"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("got %q, want it to mention %q", warnings, want)
 		}

@@ -70,6 +70,29 @@ func TestConfigMergesAndHidesTheToken(t *testing.T) {
 	}
 }
 
+func TestReplaceScheduledParent(t *testing.T) {
+	m, _ := rotatable(t, modeGrafana)
+	m.write("config", map[string]any{"rotation_period": "24h"})
+	m.fake.seed("", "replacement", &fakeToken{ID: "3", Name: "new", Value: "replacement-value"})
+
+	m.refuse("config", map[string]any{"token": "replacement-value"},
+		"Include both in this write or set rotation_period=0 to turn the schedule off")
+
+	m.write("config", map[string]any{
+		"token": "replacement-value", "parent_identity": "replacement", "parent_token_name": "new",
+	})
+	data := m.do(logical.ReadOperation, "config", nil).Data
+	if data["rotation_period"] != int64(86400) || data["parent_identity"] != "replacement" || data["parent_token_name"] != "new" {
+		t.Errorf("config with schedule retained: %v", data)
+	}
+
+	m.write("config", map[string]any{"token": parentValue, "rotation_period": 0})
+	data = m.do(logical.ReadOperation, "config", nil).Data
+	if data["rotation_period"] != int64(0) || data["parent_identity"] != "" || data["parent_token_name"] != "" || data["token_set"] != true {
+		t.Errorf("config with schedule off: %v", data)
+	}
+}
+
 func TestConfigKeepsTheTokenAtItsAddress(t *testing.T) {
 	m := newMount(t).grafana()
 	m.refuse("config", map[string]any{"url": "https://attacker.example.com", "verify_connection": false}, "needs token")

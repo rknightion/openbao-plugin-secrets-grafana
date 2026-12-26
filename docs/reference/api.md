@@ -24,6 +24,7 @@ Read, write or delete. A write changes only the fields it names.
 | `parent_token_name` | | Name of the parent token itself. For rotation |
 | `rotation_period` | `0` | Replace the parent token when it has been in use this long. `0` is off. At least `1h` |
 | `parent_ttl` | `0` | Expiry of the parent tokens that the engine creates. `0` is none. At least `1h`, and at least twice `rotation_period` |
+| `include_caller_in_name` | `false` | Include part of the OpenBao caller's display name in new lease token names and identities created for the lease. See [`creds`](#grafanacredsname) for what it exposes |
 | `verify_connection` | `true` | Try the credential, and look up `parent_token_name`, before storing them. Not stored |
 
 Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. `rotation_period` needs both names, and `region` in `cloud` mode.
@@ -46,7 +47,7 @@ Read. Tries the parent credential in Grafana now, and fails if it is not usable.
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `rotation_due` | When the engine will replace it, with `rotation_period` |
 
-In `cloud` mode, a 403 when reading access policies produces a warning that says the parent cannot issue access policy tokens and that service account token issuance was not checked. The access policy lookup does not check whether the parent can issue a token for a newly created policy. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
+In `cloud` mode, a 403 when reading access policies means the parent cannot read policies in that region. Roles using an existing policy, cleanup of created policies and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new policies or service accounts. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
 
 ## `grafana/config/rotate-root`
 
@@ -95,12 +96,14 @@ Give `ttl` for a shorter credential: `bao read grafana/creds/ci ttl=5m`. It can 
 | Field | Meaning |
 | --- | --- |
 | `token` | The credential |
-| `token_id`, `token_name` | The token in Grafana. Names look like `obao-<role>-<random>` |
+| `token_id`, `token_name` | The token in Grafana. Names are `obao-<role>-<random>` by default |
 | `identity_id` | ID of the service account or access policy |
 | `credential_type` | As in the role |
 | `expires_at` | When the token expires in Grafana if nothing deletes it first |
 | `stack` or `region` | Where it lives, in `cloud` mode |
 | `url` | For a service account token: the address of its Grafana |
+
+If `include_caller_in_name` is on and OpenBao supplies a display name, lease names use `obao-<role>-<caller>-<random>`. The caller part is lower-cased, uses only `a-z`, `0-9`, `-` and `_`, and is cut to 32 characters. Other characters become `-`. A long role part is shortened to keep the whole name within 82 characters. The caller part is visible in Grafana object names and can appear in OpenBao logs and cleanup output. Leave this off if display names contain private data. Parent and helper names do not change.
 
 An access policy token that covers exactly one stack comes with what a collector needs to use it:
 

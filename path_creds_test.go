@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -82,6 +83,61 @@ func TestIssueAndRevoke(t *testing.T) {
 			m.wantRecords(0)
 		})
 	}
+}
+
+func TestCallerAttributedNames(t *testing.T) {
+	m := newMount(t).cloud()
+	roleName := strings.Repeat("r", 80)
+	m.write("role/"+roleName, map[string]any{
+		"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": stackRealm,
+	})
+	m.fake.seed("example", "ci")
+	m.write("role/attached", map[string]any{"service_account": "ci", "stack": "example"})
+
+	issue := func(role, displayName, stem string) (*logical.Response, string) {
+		t.Helper()
+		lease, err := m.b.HandleRequest(t.Context(), &logical.Request{
+			Operation: logical.ReadOperation, Path: "creds/" + role, DisplayName: displayName, Storage: m.storage,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		name := lease.Data["token_name"].(string)
+		if !regexp.MustCompile("^obao-"+stem+"-[a-z2-7]{12}$").MatchString(name) || len(name) > 82 {
+			t.Fatalf("unexpected token name %q for stem %q", name, stem)
+		}
+
+		return lease, name
+	}
+
+	lease, _ := issue("attached", "Build/West", "attached")
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+
+	m.write("config", map[string]any{"include_caller_in_name": true})
+	if got := m.do(logical.ReadOperation, "config", nil).Data["include_caller_in_name"]; got != true {
+		t.Fatalf("include_caller_in_name: got %v, want true", got)
+	}
+
+	lease, name := issue("attached", "Build/West", "attached-build-west")
+	m.wantNames("example", "ci", "ci/"+name)
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+	m.wantNames("example", "ci")
+	m.wantRecords(0)
+
+	_, name = issue(roleName, "Build/Éast_Node "+strings.Repeat("A", 64), strings.Repeat("r", 31)+"-build--ast_node-"+strings.Repeat("a", 16))
+	m.wantNames(place, name, name+"/"+name)
+	m.wantRecords(1)
+
+	m.write("config", map[string]any{"include_caller_in_name": false})
+	m.after(2 * time.Hour)
+	m.wantNames(place)
+	m.wantRecords(0)
+	issue("attached", "Build/West", "attached")
 }
 
 // wantExpiry checks that the token ends one minute after its hour of max_ttl.

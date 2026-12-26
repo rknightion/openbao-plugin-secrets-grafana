@@ -24,6 +24,11 @@ const (
 	// cleanupMargin is how long after a token expires the periodic task looks
 	// for what it left.
 	cleanupMargin = 5 * time.Minute
+
+	// Caller attribution shares the existing role budget, so the whole
+	// name (including prefix and random suffix) is still at most 82 bytes.
+	maxNameStem = 64
+	maxCaller   = 32
 )
 
 func (b *backend) pathCreds() *framework.Path {
@@ -122,20 +127,26 @@ func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framew
 		return nil, err
 	}
 
-	resp, err := b.issue(ctx, req.Storage, cfg, r, t, name)
+	stem := name
+	if cfg.IncludeCallerInName && req.DisplayName != "" {
+		caller := namePart(req.DisplayName, maxCaller)
+		stem = namePart(name, maxNameStem-len(caller)-1) + "-" + caller
+	}
+
+	resp, err := b.issue(ctx, req.Storage, cfg, r, t, stem)
 	b.metrics.issue.WithLabelValues(r.Type, outcome(err)).Inc()
 	b.health.noticed(err)
 
 	return resp, codedError(err)
 }
 
-func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *role, t target, roleName string) (*logical.Response, error) {
+func (b *backend) issue(ctx context.Context, s logical.Storage, cfg *config, r *role, t target, stem string) (*logical.Response, error) {
 	c, err := b.newClient(cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	rec := &cleanupRecord{Name: newName(roleName), URL: cfg.URL, target: t}
+	rec := &cleanupRecord{Name: newName(stem), URL: cfg.URL, target: t}
 
 	if existing := r.attached(); existing != "" {
 		identity, err := c.findIdentity(ctx, t, existing)
@@ -332,20 +343,20 @@ func (b *backend) undo(ctx context.Context, s logical.Storage, cfg *config, key 
 }
 
 // newName makes a unique name from the characters that access policies allow.
-func newName(roleName string) string {
+func newName(stem string) string {
+	return "obao-" + namePart(stem, maxNameStem) + "-" + randomPart()
+}
+
+func namePart(value string, limit int) string {
 	clean := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
 			return r
 		}
 
 		return '-'
-	}, strings.ToLower(roleName))
+	}, strings.ToLower(value))
 
-	if len(clean) > 64 {
-		clean = clean[:64]
-	}
-
-	return "obao-" + clean + "-" + randomPart()
+	return clean[:min(len(clean), limit)]
 }
 
 func randomPart() string {
