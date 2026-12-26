@@ -21,8 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
       id-token: write # exchanged for a tailnet identity and an OpenBao token
     steps:
       # Mints a short-lived token scoped to this repository alone via the token
