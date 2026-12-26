@@ -144,6 +144,83 @@ func TestRetryReportsWhatItCannotTry(t *testing.T) {
 	}
 }
 
+func TestCleanupDismiss(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/r", map[string]any{"basic_role": "Viewer", "stack": "example"})
+	first, second := m.issue("r"), m.issue("r")
+	name := first.Data["token_name"].(string)
+	other := second.Data["token_name"].(string)
+
+	m.write("config", map[string]any{"url": "https://other.example.com", "token": "x", "verify_connection": false})
+	for _, lease := range []*logical.Response{first, second} {
+		if _, err := m.revoke(lease); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m.periodic()
+	m.wantRecords(4) // Revocation queued one overdue copy of each original.
+	m.wantMetric("openbao_grafana_cleanup_overdue 2")
+	calls := m.fake.callCount()
+
+	if _, err := m.b.HandleRequest(t.Context(), &logical.Request{
+		Operation: logical.DeleteOperation,
+		Path:      "cleanup/" + name,
+		Storage:   m.storage,
+		EntityID:  "example-operator",
+		ID:        "example-request",
+	}); err != nil {
+		t.Fatalf("dismiss overdue cleanup: %v", err)
+	}
+
+	m.wantRecords(2)
+	m.wantMetric("openbao_grafana_cleanup_overdue 1")
+	if left := m.overdue(); len(left) != 1 || left[other] == nil {
+		t.Fatalf("dismissed the wrong cleanup: %v", left)
+	}
+
+	logged := false
+	for line := range strings.Lines(m.logs.String()) {
+		if strings.Contains(line, "dismissed overdue cleanup") && strings.Contains(line, "name="+name) &&
+			strings.Contains(line, "entity_id=example-operator") && strings.Contains(line, "request_id=example-request") {
+			logged = true
+		}
+	}
+
+	if !logged {
+		t.Error("dismissal was not logged with the cleanup name and OpenBao caller")
+	}
+
+	m.do(logical.DeleteOperation, "cleanup/"+other, nil)
+	m.wantRecords(0)
+	m.wantMetric("openbao_grafana_cleanup_overdue 0")
+	if m.fake.callCount() != calls {
+		t.Error("dismissal called Grafana")
+	}
+}
+
+func TestCleanupDismissRefusesFuture(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	lease := m.issue("r")
+	name := lease.Data["token_name"].(string)
+
+	_, err := m.try(logical.DeleteOperation, "cleanup/"+name, nil)
+
+	var coded logical.HTTPCodedError
+	if !errors.As(err, &coded) || coded.Code() != http.StatusNotFound {
+		t.Fatalf("dismiss future cleanup: got %v, want a 404", err)
+	}
+
+	m.wantRecords(1)
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+
+	m.wantNames("")
+	m.wantRecords(0)
+}
+
 func TestRetryDeletesTheOldParent(t *testing.T) {
 	m, where := rotatable(t, modeGrafana)
 	m.fake.status["DELETE token"] = http.StatusForbidden

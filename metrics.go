@@ -43,7 +43,7 @@ func newMetrics(version, commit string) *metrics {
 		requests: counter("upstream_requests_total", "Calls to Grafana, by status class.", "operation", "status"),
 		overdue: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: metricPrefix + "cleanup_overdue",
-			Help: "Credentials that should be gone from Grafana and were not after the last run.",
+			Help: "Overdue cleanups still tracked after the last run or dismissal.",
 		}),
 		rotationDue:  gauge("parent_rotation_due_timestamp_seconds", "When the parent token is due to be replaced. Absent without rotation_period."),
 		usable:       gauge("parent_usable", "Whether Grafana accepted the parent token at the last check, 1 or 0. Absent until the first check."),
