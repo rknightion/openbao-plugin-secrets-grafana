@@ -95,6 +95,30 @@ func (b *backend) queueNow(ctx context.Context, s logical.Storage, key string, r
 		return nil
 	}
 
+	// A previous attempt may have stored the copy but failed to link the
+	// original back to it. Keep its first due time across lease retries.
+	due, err := b.listOverdue(ctx, s)
+	if err != nil {
+		return err
+	}
+
+	for _, o := range due {
+		if o.name != rec.Name {
+			continue
+		}
+
+		copyRec, err := getRecord(ctx, s, o.key)
+		if err != nil {
+			return err
+		}
+
+		if copyRec != nil && copyRec.LinkedKey == key {
+			rec.LinkedKey = o.key
+
+			return putJSON(ctx, s, key, rec)
+		}
+	}
+
 	early := *rec
 	early.Due = now
 	early.LinkedKey = key
