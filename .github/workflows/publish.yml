@@ -360,28 +360,44 @@ jobs:
 
       - name: Verify pushed image matches checksums.txt
         # The Containerfile just COPYs dist/..._linux_${arch} into the
-        # image -- it does not rebuild. So the pushed image's binary
-        # should be byte-identical to what's in dist/checksums.txt. Pull
-        # the just-pushed linux/amd64 image, extract the binary, and
-        # compare its hash against the checksums.txt about to be uploaded.
+        # image without rebuilding. Check each platform's binary against the
+        # release manifest, including the arm64 variant OpenBao requests.
         env:
           IMAGE: ghcr.io/rknightion/openbao-plugin-secrets-grafana:${{ needs.build.outputs.release-tag }}
         run: |
-          docker pull --platform linux/amd64 "$IMAGE"
-          cid=$(docker create --platform linux/amd64 "$IMAGE")
-          docker cp "$cid:/openbao-plugin-secrets-grafana" ./image-binary-amd64
-          docker rm "$cid" >/dev/null
-          actual=$(sha256sum ./image-binary-amd64 | awk '{print $1}')
-          expected=$(grep 'linux_amd64' dist/checksums.txt | awk '{print $1}')
-          if [ -z "$expected" ]; then
-            echo "::error::no linux_amd64 line found in dist/checksums.txt"
-            exit 1
-          fi
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::pushed image amd64 binary sha256 ($actual) does not match checksums.txt ($expected)"
-            exit 1
-          fi
-          echo "verified: image amd64 binary matches checksums.txt ($actual)"
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]]; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$scratch"
+          }
+          trap cleanup EXIT
+
+          for platform in linux/amd64 linux/arm64/v8; do
+            arch=${platform#linux/}
+            arch=${arch%%/*}
+            binary="openbao-plugin-secrets-grafana_linux_${arch}"
+            expected=$(awk -v binary="$binary" 'NF == 2 && $2 == binary { print $1 }' dist/checksums.txt)
+            if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::expected exactly one valid checksum for ${binary} in dist/checksums.txt"
+              exit 1
+            fi
+
+            docker pull --platform "$platform" "$IMAGE"
+            cid=$(docker create --platform "$platform" "$IMAGE")
+            docker cp "$cid:/openbao-plugin-secrets-grafana" "$scratch/$binary"
+            docker rm "$cid" >/dev/null
+            cid=''
+
+            if ! printf '%s  %s\n' "$expected" "$scratch/$binary" | sha256sum --check --strict --status -; then
+              echo "::error::${platform} image binary does not match checksums.txt (${expected})"
+              exit 1
+            fi
+            echo "verified: ${platform} image binary matches checksums.txt (${expected})"
+          done
 
       - name: Attach binaries, licence files and checksums to the release
         # Use the asset-only upload endpoint with the ephemeral GITHUB_TOKEN
