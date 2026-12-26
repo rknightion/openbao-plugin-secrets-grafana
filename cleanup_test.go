@@ -1,6 +1,8 @@
 package grafanasecrets
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,6 +39,126 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 	// OpenBao may still try the lease.
 	if _, err := m.revoke(lease); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type countedCleanupList struct {
+	logical.Storage
+	lists int
+}
+
+func (s *countedCleanupList) List(ctx context.Context, prefix string) ([]string, error) {
+	if prefix == cleanupPrefix {
+		s.lists++
+	}
+
+	return s.Storage.List(ctx, prefix)
+}
+
+func TestOrdinaryRevocationsBoundCleanupLists(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	leases := []*logical.Response{m.issue("r"), m.issue("r"), m.issue("r"), m.issue("r")}
+	s := &countedCleanupList{Storage: m.storage}
+
+	for _, lease := range leases {
+		if _, err := m.b.HandleRequest(t.Context(), &logical.Request{
+			Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: s,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m.wantNames("")
+	m.wantRecords(0)
+	if s.lists > 1 {
+		t.Fatalf("%d cleanup lists for %d ordinary revocations, want at most one cold scan", s.lists, len(leases))
+	}
+}
+
+type unavailableCleanupList struct{ logical.Storage }
+
+func (unavailableCleanupList) List(context.Context, string) ([]string, error) {
+	return nil, logical.ErrReadOnly
+}
+
+func TestRetryAfterFailedCleanupLink(t *testing.T) {
+	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic", "storage error", "restart"} {
+		t.Run(finish, func(t *testing.T) {
+			m := newMount(t).grafana()
+			m.write("role/r", map[string]any{"basic_role": "Viewer"})
+			lease := m.issue("r")
+			name := lease.Data["token_name"].(string)
+			m.fake.status["DELETE identity"] = http.StatusForbidden
+
+			refused := false
+			m.storage.refusePut = func(key string) error {
+				if key == lease.Secret.InternalData["cleanup_key"] {
+					refused = true
+					return logical.ErrReadOnly
+				}
+
+				return nil
+			}
+			if _, err := m.revoke(lease); err == nil || !refused {
+				t.Fatalf("revoke: %v, refused link: %v", err, refused)
+			}
+			m.storage.refusePut = nil
+			m.wantRecords(2)
+
+			m.clock = m.clock.Add(time.Minute)
+			if finish == "storage error" {
+				delete(m.fake.status, "DELETE identity")
+				_, err := m.b.HandleRequest(t.Context(), &logical.Request{
+					Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: unavailableCleanupList{m.storage},
+				})
+				if !errors.Is(err, logical.ErrReadOnly) {
+					t.Fatalf("revoke: got %v, want read-only error", err)
+				}
+				m.wantRecords(2)
+				m.periodic()
+				m.wantRecords(0)
+
+				return
+			}
+
+			if finish == "restart" {
+				m.b = newMount(t).b
+				m.b.now = func() time.Time { return m.clock }
+			}
+
+			if finish == "immediate" || finish == "periodic" || finish == "restart" {
+				delete(m.fake.status, "DELETE identity")
+				if finish == "periodic" {
+					m.periodic()
+				} else if _, err := m.revoke(lease); err != nil {
+					t.Fatal(err)
+				}
+				m.wantNames("")
+				m.wantRecords(0)
+
+				return
+			}
+
+			if _, err := m.revoke(lease); err == nil {
+				t.Fatal("retry succeeded while Grafana still refused deletion")
+			}
+			if got := m.overdue(); len(got) != 1 || got[name]["overdue_since"] != "2026-01-01T12:00:00Z" {
+				t.Fatalf("overdue after retry: %v", got)
+			}
+
+			if finish == "dismiss" {
+				m.do(logical.DeleteOperation, "cleanup/"+name, nil)
+				m.wantNames("", name, name+"/"+name)
+			} else {
+				delete(m.fake.status, "DELETE identity")
+				if _, err := m.revoke(lease); err != nil {
+					t.Fatal(err)
+				}
+				m.wantNames("")
+			}
+			m.wantRecords(0)
+		})
 	}
 }
 

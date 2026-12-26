@@ -94,7 +94,7 @@ func (b *backend) revoke(ctx context.Context, req *logical.Request, _ *framework
 		return nil, err
 	}
 
-	return nil, forget(ctx, req.Storage, key, rec)
+	return nil, b.forgetLease(ctx, req.Storage, key, rec)
 }
 
 func internalSeconds(secret *logical.Secret, name string) (time.Duration, error) {
