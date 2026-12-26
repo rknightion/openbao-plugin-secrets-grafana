@@ -11,9 +11,18 @@ facts is edited here; changes to the rest go to that repository.
 ## This repository
 
 <!-- vended:repo-facts:begin -->
-A maintainer replaces this paragraph with what a contributor needs to know about this repository
-in particular: the tools and versions `just setup` expects to find, anything slow or costly that
-`just check` runs (and whether pull request CI runs it instead), and where the docs live.
+Use the Go version in [go.mod](go.mod) and a C compiler for the race detector. The `just` version
+used in CI is pinned in the [CI workflow](.github/workflows/ci.yml). `just setup` downloads the Go
+modules and installs `golangci-lint`, `deadcode` and `govulncheck` into `.tools/` at the versions
+pinned in the [justfile](justfile).
+
+Pull request CI runs `just check`, which includes a dependency vulnerability scan and unit tests
+with the race detector. CI also builds the container image and runs `just test-integration`. The
+integration tests take about two minutes locally and need Docker to run Grafana OSS alongside
+OpenBao. Live Grafana Cloud acceptance tests need credentials and do not run in CI.
+
+Operator guides, reference pages and design records live in [docs/](docs/). The site navigation
+is set in [docs.toml](docs.toml).
 <!-- vended:repo-facts:end -->
 
 ## Get set up
