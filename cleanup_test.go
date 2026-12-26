@@ -42,6 +42,40 @@ func TestFailedRevocationIsRetriedByThePeriodicTask(t *testing.T) {
 	}
 }
 
+type countedCleanupList struct {
+	logical.Storage
+	lists int
+}
+
+func (s *countedCleanupList) List(ctx context.Context, prefix string) ([]string, error) {
+	if prefix == cleanupPrefix {
+		s.lists++
+	}
+
+	return s.Storage.List(ctx, prefix)
+}
+
+func TestOrdinaryRevocationsBoundCleanupLists(t *testing.T) {
+	m := newMount(t).grafana()
+	m.write("role/r", map[string]any{"basic_role": "Viewer"})
+	leases := []*logical.Response{m.issue("r"), m.issue("r"), m.issue("r"), m.issue("r")}
+	s := &countedCleanupList{Storage: m.storage}
+
+	for _, lease := range leases {
+		if _, err := m.b.HandleRequest(t.Context(), &logical.Request{
+			Operation: logical.RevokeOperation, Secret: lease.Secret, Storage: s,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m.wantNames("")
+	m.wantRecords(0)
+	if s.lists > 1 {
+		t.Fatalf("%d cleanup lists for %d ordinary revocations, want at most one cold scan", s.lists, len(leases))
+	}
+}
+
 type unavailableCleanupList struct{ logical.Storage }
 
 func (unavailableCleanupList) List(context.Context, string) ([]string, error) {
@@ -49,7 +83,7 @@ func (unavailableCleanupList) List(context.Context, string) ([]string, error) {
 }
 
 func TestRetryAfterFailedCleanupLink(t *testing.T) {
-	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic", "storage error"} {
+	for _, finish := range []string{"revoke", "dismiss", "immediate", "periodic", "storage error", "restart"} {
 		t.Run(finish, func(t *testing.T) {
 			m := newMount(t).grafana()
 			m.write("role/r", map[string]any{"basic_role": "Viewer"})
@@ -88,7 +122,12 @@ func TestRetryAfterFailedCleanupLink(t *testing.T) {
 				return
 			}
 
-			if finish == "immediate" || finish == "periodic" {
+			if finish == "restart" {
+				m.b = newMount(t).b
+				m.b.now = func() time.Time { return m.clock }
+			}
+
+			if finish == "immediate" || finish == "periodic" || finish == "restart" {
 				delete(m.fake.status, "DELETE identity")
 				if finish == "periodic" {
 					m.periodic()
