@@ -46,7 +46,7 @@ Read. Tries the parent credential in Grafana now, and fails if it is not usable.
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `rotation_due` | When the engine will replace it, with `rotation_period` |
 
-In `cloud` mode, a 403 when reading access policies produces a warning that says the parent cannot issue access policy tokens and that service account token issuance was not checked. The access policy lookup does not check whether the parent can issue a token for a newly created policy. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
+In `cloud` mode, a 403 when reading access policies means the parent cannot read policies in that region. Roles using an existing policy, cleanup of created policies and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new policies or service accounts. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
 
 ## `grafana/config/rotate-root`
 
