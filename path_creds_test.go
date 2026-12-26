@@ -85,6 +85,51 @@ func TestIssueAndRevoke(t *testing.T) {
 	}
 }
 
+func TestCredsStackSelection(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example,example-two"})
+	before := m.fake.callCount()
+	for _, data := range []map[string]any{nil, {"stack": "other"}} {
+		if _, err := m.try(logical.ReadOperation, "creds/ci", data); !isBadRequest(err) {
+			t.Fatalf("request %v: got %v, want 400", data, err)
+		}
+	}
+	if m.fake.callCount() != before {
+		t.Fatal("refused requests reached Grafana")
+	}
+	m.wantRecords(0)
+
+	lease := m.do(logical.ReadOperation, "creds/ci", map[string]any{"stack": "example"})
+	name := lease.Data["token_name"].(string)
+	m.wantNames("example", name, name+"/"+name)
+	rec, err := getRecord(t.Context(), m.storage, lease.Secret.InternalData["cleanup_key"].(string))
+	if err != nil || rec == nil || rec.Stack != "example" || lease.Data["stack"] != "example" {
+		t.Fatalf("stack %v, record %v, error %v", lease.Data["stack"], rec, err)
+	}
+
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "stack": "example-two", "allowed_stacks": "example,example-two"})
+	if _, err := m.revoke(lease); err != nil {
+		t.Fatal(err)
+	}
+	m.wantNames("example")
+	if got := m.issue("ci").Data["stack"]; got != "example-two" {
+		t.Fatalf("default stack: %v", got)
+	}
+}
+
+func TestCredsStackRestrictions(t *testing.T) {
+	m := newMount(t).cloud()
+	m.refuse("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example,../other"}, "slug")
+	m.refuse("role/ci", map[string]any{"basic_role": "Viewer", "stack": "other", "allowed_stacks": "example"}, "allowed_stacks")
+	m.refuse("role/ci", map[string]any{"credential_type": "access_policy_token", "access_policy": "ci", "allowed_stacks": "example"}, "allowed_stacks")
+	newMount(t).grafana().refuse("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example"}, "cloud")
+
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "stack": "example"})
+	if _, err := m.try(logical.ReadOperation, "creds/ci", map[string]any{"stack": "other"}); !isBadRequest(err) {
+		t.Fatalf("fixed role: got %v, want 400", err)
+	}
+}
+
 func TestCallerAttributedNames(t *testing.T) {
 	m := newMount(t).cloud()
 	roleName := strings.Repeat("r", 80)
@@ -515,6 +560,24 @@ func TestRefusedCreateLeavesNoCleanup(t *testing.T) {
 	// Two to find the parent, and the one that was refused.
 	if got := m.fake.callCount() - calls; got != 3 {
 		t.Errorf("%d calls", got)
+	}
+}
+
+func TestCredsUpdate(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "stack": "example-two", "allowed_stacks": "example,example-two"})
+	m.refuse("creds/ci", map[string]any{"typo": "5m"}, "typo")
+	if _, err := m.try(logical.UpdateOperation, "data/creds/ci", nil); !errors.Is(err, logical.ErrUnsupportedOperation) {
+		t.Fatalf("KV write: got %v, want unsupported operation", err)
+	}
+	m.wantRecords(0)
+
+	lease := m.write("creds/ci", map[string]any{"ttl": "5m", "stack": "example"})
+	if lease.Secret == nil || lease.Secret.TTL != 5*time.Minute || lease.Secret.MaxTTL != 5*time.Minute {
+		t.Fatal("expected a lease limited to five minutes")
+	}
+	if lease.Data["stack"] != "example" || lease.Data["token"].(string) == "" {
+		t.Fatal("expected a service account token on the requested stack")
 	}
 }
 

@@ -144,7 +144,7 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 | `config/rotate-root` | write | Replace the parent token |
 | `role/<name>` | read, write, delete | Define a role |
 | `role/` | list | List roles |
-| `creds/<name>` | read | Issue a credential |
+| `creds/<name>` | read, write | Issue a credential |
 | `data/creds/<name>` | read | The same, in the shape of a KV version 2 secret |
 | `cleanup/` | list | Credentials that should be gone from Grafana and are not |
 | `cleanup/retry` | write | Try those cleanups now |
@@ -155,11 +155,15 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 
 With `verify_connection`, a write makes one read call: a service account search in `grafana` mode, an access policy list in `cloud` mode. A 401 or a connection failure refuses the write. A 403 is accepted with a warning, because a parent may legitimately hold only the other credential type's scopes. In `cloud` mode the call needs a region. Without one, the engine asks for a stack that does not exist, which needs no scope: the Cloud API answers 401 for a bad token and 409 for a good one. `config/check` makes the same call, and so does the periodic task about every ten minutes, and at its next run after a 401, for the gauge `parent_usable`. Set it to false to configure a mount before its Grafana is reachable.
 
-**`role` fields.** `credential_type` (`service_account_token`, the default, or `access_policy_token`); the identity fields from section 2; `stack` (`cloud` mode, required for service account tokens); `region` (access policy tokens, falls back to the config's); `ttl`; `max_ttl`. A write replaces the whole role, so a role can move from attach to create without leftovers. `ttl` defaults to one hour, and `max_ttl` to the same as `ttl`, so that a short lease never carries a long-lived token by accident. OpenBao's own default of 32 days would do that. Both are capped by the mount's maximum. A role is checked against the mode when written and again when used.
+**`role` fields.** `credential_type` (`service_account_token`, the default, or `access_policy_token`); the identity fields from section 2; `stack` and `allowed_stacks` (`cloud` mode, service account tokens only); `region` (access policy tokens, falls back to the config's); `ttl`; `max_ttl`. A write replaces the whole role, so a role can move from attach to create without leftovers. `ttl` defaults to one hour, and `max_ttl` to the same as `ttl`, so that a short lease never carries a long-lived token by accident. OpenBao's own default of 32 days would do that. Both are capped by the mount's maximum. A role is checked against the mode when written and again when used.
+
+A Cloud service account role needs a fixed `stack` or a list of `allowed_stacks`. Only a role with a list lets the caller choose a stack, by exact slug. The role's `stack`, if set alongside the list, must be on it and supplies the default. Without a default the caller must choose. The engine resolves the choice before contacting Grafana and records it for cleanup, so later role edits cannot redirect revocation.
 
 **`creds` response.** `token`, `token_id`, `token_name`, `credential_type`, `expires_at`, `identity_id`, plus `stack` or `region` where they apply, and where to use the token: `url` for a service account token; for an access policy token on exactly one stack, `stack_id` and the address and user name of its telemetry services. In `cloud` mode these come from the Cloud API at each request. If the parent may not see the stack (403, or a stack that is unknown), they are left out. Any other failure fails the request, so that a template never writes half a configuration by accident.
 
 A request can give `ttl`, up to the role's `max_ttl`. It then replaces both `ttl` and `max_ttl` of the role, so the expiry in Grafana follows it and the lease cannot be renewed past it.
+
+GET and POST on `creds/<name>` share validation, issuance and the response so clients can send parameters in a request body. The `update` capability alone therefore permits issuance by POST. The KV path stays read-only.
 
 **`data/creds/`** is for clients that can only read KV version 2, which put `data/` in the path themselves. It issues the same credential under the same lease and nests the answer under `data` and `metadata`. The lease stays, so a client that renews leases needs nothing else. It does not cache: a client that polls gets a new credential each time. Sharing one between reads would mean storing an issued token and ending it without a lease. The path needs its own policy.
 

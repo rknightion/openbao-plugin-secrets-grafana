@@ -26,7 +26,7 @@ const (
 var (
 	basicRoles       = []string{"None", "Viewer", "Editor", "Admin"}
 	escapeScopes     = []string{"accesspolicies:write", "stack-service-accounts:write"}
-	accountFields    = []string{"service_account", "basic_role", "rbac_roles", "teams", "stack"}
+	accountFields    = []string{"service_account", "basic_role", "rbac_roles", "teams", "stack", "allowed_stacks"}
 	policyFields     = []string{"access_policy", "scopes", "realms", "allowed_subnets", "region"}
 	digitsOnly       = regexp.MustCompile(`^[0-9]+$`)
 	realmTypes       = []string{"org", "stack"}
@@ -50,6 +50,7 @@ type role struct {
 	RBACRoles      []string `json:"rbac_roles,omitempty"`
 	Teams          []string `json:"teams,omitempty"`
 	Stack          string   `json:"stack,omitempty"`
+	AllowedStacks  []string `json:"allowed_stacks,omitempty"`
 	AccessPolicy   string   `json:"access_policy,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
 	Realms         []realm  `json:"realms,omitempty"`
@@ -93,12 +94,12 @@ func (r *role) target(cfg *config) (target, error) {
 		return target{Type: r.Type, Region: region}, nil
 	}
 
-	if cfg.Mode == modeCloud && r.Stack == "" {
-		return target{}, badRequest("stack is required in %s mode: the slug of the stack that holds the service account", modeCloud)
+	if cfg.Mode == modeCloud && r.Stack == "" && len(r.AllowedStacks) == 0 {
+		return target{}, badRequest("stack is required in %s mode unless allowed_stacks is set", modeCloud)
 	}
 
-	if cfg.Mode == modeGrafana && r.Stack != "" {
-		return target{}, badRequest("stack is only for %s mode", modeCloud)
+	if cfg.Mode == modeGrafana && (r.Stack != "" || len(r.AllowedStacks) > 0) {
+		return target{}, badRequest("stack and allowed_stacks are only for %s mode", modeCloud)
 	}
 
 	return target{Type: r.Type, Stack: r.Stack}, nil
@@ -134,7 +135,11 @@ func (b *backend) pathRole() *framework.Path {
 			},
 			"stack": {
 				Type:        framework.TypeString,
-				Description: "Cloud mode only. Slug of the stack that holds the service account.",
+				Description: "Cloud mode only. Default stack slug for service account tokens.",
+			},
+			"allowed_stacks": {
+				Type:        framework.TypeCommaStringSlice,
+				Description: "Cloud mode only. Stack slugs callers may choose for service account tokens. Include the default stack if set.",
 			},
 			"access_policy": {
 				Type:        framework.TypeString,
@@ -230,6 +235,10 @@ func (b *backend) roleRead(ctx context.Context, req *logical.Request, d *framewo
 		data["teams"] = r.Teams
 	}
 
+	if len(r.AllowedStacks) > 0 {
+		data["allowed_stacks"] = r.AllowedStacks
+	}
+
 	if len(r.Scopes) > 0 {
 		data["scopes"] = r.Scopes
 		data["realms"] = r.realmData()
@@ -312,6 +321,7 @@ func parseRole(d *framework.FieldData) (*role, error) {
 		RBACRoles:      unique(d.Get("rbac_roles").([]string)),
 		Teams:          unique(d.Get("teams").([]string)),
 		Stack:          d.Get("stack").(string),
+		AllowedStacks:  unique(d.Get("allowed_stacks").([]string)),
 		AccessPolicy:   d.Get("access_policy").(string),
 		Scopes:         d.Get("scopes").([]string),
 		AllowedSubnets: d.Get("allowed_subnets").([]string),
@@ -359,12 +369,20 @@ func (r *role) checkAccount() error {
 		return badRequest("basic_role must be one of %s", strings.Join(basicRoles, ", "))
 	case r.Stack != "" && !slugPattern.MatchString(r.Stack):
 		return badRequest("stack must be the stack's slug, such as example")
+	case r.Stack != "" && len(r.AllowedStacks) > 0 && !slices.Contains(r.AllowedStacks, r.Stack):
+		return badRequest("the default stack must be in allowed_stacks")
 	case r.BasicRole == "" && len(r.RBACRoles)+len(r.Teams) > 0:
 		return badRequest("rbac_roles and teams need basic_role: the engine never changes an existing service account")
 	case len(r.RBACRoles) > maxRBACRoles:
 		return badRequest("rbac_roles: at most %d", maxRBACRoles)
 	case len(r.Teams) > maxTeams:
 		return badRequest("teams: at most %d", maxTeams)
+	}
+
+	for _, stack := range r.AllowedStacks {
+		if !slugPattern.MatchString(stack) {
+			return badRequest("allowed_stacks must contain only stack slugs, such as example")
+		}
 	}
 
 	return nil

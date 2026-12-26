@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,10 @@ const (
 )
 
 func (b *backend) pathCreds() *framework.Path {
-	return credsPath("creds/", b.credsRead, "Issue a credential for a role.")
+	path := credsPath("creds/", b.credsRead, "Issue a credential for a role.")
+	path.Operations[logical.UpdateOperation] = path.Operations[logical.ReadOperation]
+
+	return path
 }
 
 // pathCredsKV is where a client that only knows KV version 2 looks for
@@ -46,6 +50,10 @@ func credsPath(prefix string, read framework.OperationFunc, synopsis string) *fr
 		Pattern: prefix + framework.GenericNameRegex("name"),
 		Fields: map[string]*framework.FieldSchema{
 			"name": {Type: framework.TypeString, Description: "Name of the role."},
+			"stack": {
+				Type:        framework.TypeString,
+				Description: "Choose a stack from the role's allowed_stacks. Required if the role has no default stack in cloud mode for service account tokens.",
+			},
 			"ttl": {
 				Type:        framework.TypeDurationSecond,
 				Description: "Make the credential last this long at most, renewals included. No longer than max_ttl of the role.",
@@ -125,6 +133,17 @@ func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framew
 	t, err := r.target(cfg)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(sentFields(d, "stack")) > 0 {
+		stack := d.Get("stack").(string)
+		if !slices.Contains(r.AllowedStacks, stack) {
+			return nil, badRequest("stack must be in the role's allowed_stacks")
+		}
+
+		t.Stack = stack
+	} else if len(r.AllowedStacks) > 0 && t.Stack == "" {
+		return nil, badRequest("stack is required: choose one of the role's allowed_stacks")
 	}
 
 	stem := name
