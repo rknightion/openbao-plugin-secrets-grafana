@@ -113,13 +113,25 @@ func TestPeriodicCheck(t *testing.T) {
 	}
 }
 
-// The warning must not promise a permission that nothing checked.
+// Denying policy reads does not prevent a role from creating a policy and token.
 func TestCheckWithoutPolicyAccess(t *testing.T) {
 	m := newMount(t).cloud()
+	m.write("role/r", map[string]any{
+		"credential_type": "access_policy_token", "scopes": "metrics:write", "realms": stackRealm,
+	})
 	m.fake.status["GET identity"] = http.StatusForbidden
 
-	warnings := strings.Join(m.do(logical.ReadOperation, "config/check", nil).Warnings, "\n")
-	for _, want := range []string{"cannot issue access policy tokens", "was not checked"} {
+	warn := m.do(logical.ReadOperation, "config/check", nil).Warnings
+	lease := m.issue("r")
+	name := lease.Data["token_name"].(string)
+	m.wantNames(place, name, name+"/"+name)
+
+	warnings := strings.Join(warn, "\n")
+	if strings.Contains(warnings, "cannot issue access policy tokens") {
+		t.Errorf("warning incorrectly rules out access policy token issuance: %s", warnings)
+	}
+
+	for _, want := range []string{"cannot read access policies", "roles using an existing policy, cleanup of created policies and parent rotation will fail", "Whether it can issue tokens for new policies or service accounts was not checked"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("got %q, want it to mention %q", warnings, want)
 		}
