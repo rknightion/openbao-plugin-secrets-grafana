@@ -116,7 +116,7 @@ func (b *backend) checkHealthIfDue(ctx context.Context, cfg *config) {
 func (b *backend) checkHealth(ctx context.Context, cfg *config) (string, error) {
 	note, err := b.probe(ctx, cfg)
 	if err == nil && note != "" && cfg.Mode == modeGrafana {
-		// It works, but not for anything that this mount does.
+		// In grafana mode, the health check requires service account read access.
 		err = &apiError{Operation: "find_account", Status: http.StatusForbidden, Message: note}
 	}
 
@@ -159,7 +159,8 @@ func (b *backend) probe(ctx context.Context, cfg *config) (string, error) {
 		return "the credential works but cannot read access policies; roles using an existing policy, cleanup of created policies and parent rotation will fail. " +
 			"Whether it can issue tokens for new policies or service accounts was not checked", nil
 	case statusOf(err) == http.StatusForbidden:
-		return "the credential works but cannot read service accounts, so it cannot issue tokens", nil
+		return "the credential works but cannot read service accounts; roles using an existing account, cleanup of created accounts and parent rotation will fail. " +
+			"Whether it can issue tokens for new accounts was not checked", nil
 	}
 
 	return "", err
