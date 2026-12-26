@@ -169,7 +169,7 @@ Requests with unknown fields get HTTP 400, as in the siblings.
 Before it creates anything, the engine stores a **cleanup record**. The record says: "after time T, nothing with this name may exist here". It holds the name, the credential type, where to look (URL, stack or region, and the ID of an attached identity), and whether an identity is created. It stays until the engine has confirmed that the thing is gone, or until 30 days after both T and the token's expiry.
 
 1.  Read config and role. Work out `ttl` and `max_ttl`, capped by the mount's maximum.
-2.  Build a unique name, `obao-<role>-<random>`, using only `a-z`, `0-9`, `-` and `_`, which is what access policies allow. The role part is lower-cased, other characters become `-`, and it is cut to 64 characters.
+2.  Build a unique name, `obao-<role>-<random>`, using only `a-z`, `0-9`, `-` and `_`, which is what access policies allow. The role part is lower-cased, other characters become `-`, and it is cut to 64 characters. A mount can opt in to [`include_caller_in_name`](../reference/api.md#grafanacredsname) to help distinguish callers who share a role. The caller and role then share the existing length budget. Attribution is off by default because Grafana object names and OpenBao logs can expose the caller. It applies only to lease objects. Revocation and cleanup use the exact stored name, so changing the setting does not affect existing leases.
 3.  For an attach role, look up the identity by name. Refuse if it is disabled, because Grafana would still make a token but not accept it. Then store the cleanup record, with T five minutes after the token's Grafana expiry. On a standby this write fails before anything exists in Grafana, and OpenBao forwards the request to the active node. The path also sets the SDK's `ForwardPerformanceStandby`, as the siblings do, so that a standby normally does not run it at all.
 4.  Create the identity if the role says so, with the name from step 2. Assign its [RBAC roles and teams](existing-roles-and-teams.md#issuing), if any. Then create the token, with the same name and a Grafana expiry of now + `max_ttl` + one minute.
 5.  Return the token under a lease that holds the record's key and the two TTLs.
@@ -318,7 +318,7 @@ Cloud lists follow `metadata.pagination.pageCursor` while `nextPage` is set. A D
 
 | Key | JSON |
 | --- | --- |
-| `config` | `mode, url, token, region, ca_cert, tls_min_version, parent_identity, parent_token_name, retiring{token_name, identity_id, region, delete_after}, rotation_period, parent_ttl, rotation_clock_start, parent_expires_at, expiry_checked` |
+| `config` | `mode, url, token, region, ca_cert, tls_min_version, parent_identity, parent_token_name, retiring{token_name, identity_id, region, delete_after}, rotation_period, parent_ttl, rotation_clock_start, parent_expires_at, expiry_checked, include_caller_in_name` |
 | `role/<name>` | the role fields; durations in seconds |
 | `cleanup/<due>-<name>` | `name, due, type, url, stack, region, identity_id, linked_key, token_expires_at` |
 
