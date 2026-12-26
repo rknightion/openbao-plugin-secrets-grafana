@@ -115,6 +115,16 @@ If `skipped` is not 0 and nothing else is wrong, run it again. After one error t
 
 It stops trying 30 days after the token has expired, and logs the name.
 
+### Dismiss one overdue cleanup
+
+If retries cannot help, check the Grafana instance, stack or region shown in the list first. Make sure the named token or identity is gone. If it is still there, remove it in Grafana before dismissing the cleanup.
+
+```sh
+bao delete 'grafana/cleanup/<name>'
+```
+
+Replace `<name>` with the exact name from the list. Dismissal stops retries and removes that cleanup from the overdue count. It does not delete anything in Grafana. The plugin logs the caller's OpenBao entity ID, or their OpenBao display name if they have no entity. Use the logged request ID to look up the caller in the OpenBao audit log.
+
 ## Problems
 
 | What you see | What to do |

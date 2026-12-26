@@ -35,6 +35,66 @@ func (b *backend) pathCleanupRetry() *framework.Path {
 	}
 }
 
+func (b *backend) pathCleanupDismiss() *framework.Path {
+	return &framework.Path{
+		Pattern: cleanupPrefix + framework.GenericNameRegex("name"),
+		Fields: map[string]*framework.FieldSchema{
+			"name": {Type: framework.TypeString, Description: "The name shown in the overdue cleanup list."},
+		},
+		Operations: map[logical.Operation]framework.OperationHandler{
+			logical.DeleteOperation: &framework.PathOperation{Callback: knownFieldsOnly(b.cleanupDismiss), ForwardPerformanceStandby: true},
+		},
+		HelpSynopsis:    "Dismiss one overdue cleanup.",
+		HelpDescription: "Check Grafana first. This stops retries without deleting anything from Grafana.",
+	}
+}
+
+func (b *backend) cleanupDismiss(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if !b.cleanMu.TryLock() {
+		return nil, logical.CodedError(http.StatusConflict, errCleanupRunning.Error())
+	}
+	defer b.cleanMu.Unlock()
+
+	due, err := b.listOverdue(ctx, req.Storage)
+	if err != nil {
+		return nil, err
+	}
+
+	name := d.Get("name").(string)
+	for _, o := range due {
+		if o.name != name {
+			continue
+		}
+
+		rec, err := getRecord(ctx, req.Storage, o.key)
+		if err != nil {
+			return nil, err
+		}
+
+		if rec == nil {
+			break
+		}
+
+		if err := forget(ctx, req.Storage, o.key, rec); err != nil {
+			return nil, err
+		}
+
+		b.attempts.forget([]string{name})
+		b.metrics.overdue.Set(float64(len(due) - 1))
+
+		actorKey, actor := "entity_id", req.EntityID
+		if actor == "" {
+			actorKey, actor = "display_name", req.DisplayName
+		}
+
+		b.Logger().Warn("dismissed overdue cleanup", "name", name, "place", rec.place(), actorKey, actor, "request_id", req.ID)
+
+		return nil, nil
+	}
+
+	return nil, logical.CodedError(http.StatusNotFound, "no overdue cleanup with that name")
+}
+
 func (b *backend) cleanupList(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 	due, err := b.listOverdue(ctx, req.Storage)
 	if err != nil {

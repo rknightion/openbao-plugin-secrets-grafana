@@ -148,6 +148,7 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 | `data/creds/<name>` | read | The same, in the shape of a KV version 2 secret |
 | `cleanup/` | list | Credentials that should be gone from Grafana and are not |
 | `cleanup/retry` | write | Try those cleanups now |
+| `cleanup/<name>` | delete | Dismiss one overdue cleanup after checking Grafana |
 | `info`, `metrics` | read, unauthenticated | Build information and Prometheus metrics, as in the siblings |
 
 **`config` fields.** `mode`; `url` (required in `grafana` mode, sub-paths allowed; defaults to `https://grafana.com/api` in `cloud` mode); `token`; `region` (`cloud` only, default for roles); `ca_cert` (PEM, for a private CA); `tls_min_version` (`1.3` by default, or `1.2` for a Grafana that cannot use 1.3); `parent_identity` and `parent_token_name` (optional, for rotation: the name of the service account or access policy that the parent token belongs to, and the token's own name); `verify_connection` (default true, not stored). A write changes only the fields it names. Changing `url` needs `token` in the same write, so that somebody who can write `config` cannot have the stored credential sent elsewhere. Writing `token` clears the two `parent_` fields unless the same write sets them. Reads never return `token`; they report whether it is set. A plain `http` URL is accepted with a warning.
@@ -166,7 +167,7 @@ Requests with unknown fields get HTTP 400, as in the siblings.
 
 ### 4. Issuing a credential
 
-Before it creates anything, the engine stores a **cleanup record**. The record says: "after time T, nothing with this name may exist here". It holds the name, the credential type, where to look (URL, stack or region, and the ID of an attached identity), and whether an identity is created. It stays until the engine has confirmed that the thing is gone, or until 30 days after both T and the token's expiry.
+Before it creates anything, the engine stores a **cleanup record**. The record says: "after time T, nothing with this name may exist here". It holds the name, the credential type, where to look (URL, stack or region, and the ID of an attached identity), and whether an identity is created. It stays until the engine has confirmed that the thing is gone, or until 30 days after both T and the token's expiry, unless an operator explicitly dismisses an overdue cleanup.
 
 1.  Read config and role. Work out `ttl` and `max_ttl`, capped by the mount's maximum.
 2.  Build a unique name, `obao-<role>-<random>`, using only `a-z`, `0-9`, `-` and `_`, which is what access policies allow. The role part is lower-cased, other characters become `-`, and it is cut to 64 characters.
@@ -190,7 +191,7 @@ There is one cleanup function, used by revocation, by a failed issue, and by the
 
 Finding nothing counts as done only after a search that succeeded and read every page, compared by exact name. Tokens on an attached identity are looked up under the identity's recorded ID, so renaming the identity does not hide them, and the random part of the token name means a different account that now has the ID cannot match. An attached identity that is itself gone also counts as done, because its tokens went with it. Any other error, including a 404 from the search itself, is a failure.
 
-**Revocation** runs it for the lease's record. No record means it was already cleaned up. On failure, revocation returns an error so that OpenBao tries again. OpenBao gives up after six attempts over about ten minutes, which is shorter than one Cloud rate limit window. So the first failed revocation also stores a copy of the record that is due now, and keeps the original for OpenBao's own retries. The periodic task then tries every minute until the token is gone. A cleanup that succeeds deletes both. The lease that OpenBao gave up on stays listed as irrevocable, and the docs show how to clear it.
+**Revocation** runs it for the lease's record. If there is no record, the engine no longer tracks that cleanup. On failure, revocation returns an error so that OpenBao tries again. OpenBao gives up after six attempts over about ten minutes, which is shorter than one Cloud rate limit window. So the first failed revocation also stores a copy of the record that is due now, and keeps the original for OpenBao's own retries. The periodic task then tries every minute until the token is gone. A cleanup that succeeds deletes both. The lease that OpenBao gave up on stays listed as irrevocable, and the docs show how to clear it.
 
 **The periodic task** runs about once a minute on the active node, for at most 45 seconds. It handles the records whose T has passed. Those that failed last go behind those not tried yet, and otherwise the oldest goes first. Keys start with T, so it reads only those. If a stack, a region or the instance fails in a way that would affect every call (no connection, 401, 403, 429, 5xx), the task leaves the rest of that target's records for the next run, so one broken stack does not hold up the others.
 
@@ -346,7 +347,7 @@ One registry for each mount. Prefix `openbao_grafana_`.
 | `issue_total`, `revoke_total`, `cleanup_total` | `type`: the credential type. `outcome`: `success`, `rate_limited`, `skipped`, `error` |
 | `rotate_total` | `outcome` |
 | `upstream_requests_total` | `operation` (the names in Contract 1), `status`: `2xx`, `3xx`, `4xx`, `429`, `5xx`, `error` |
-| `cleanup_overdue` (gauge) | none; names with a due record left after the last run, skipped ones included. A record and its copy count once |
+| `cleanup_overdue` (gauge) | none; names with a due record left after the last run or dismissal, skipped ones included. A record and its copy count once |
 | `parent_usable` (gauge) | none; 1 or 0, from the last check. A `grafana` parent that may not read service accounts counts as 0. Absent until the first check |
 | `parent_rotation_due_timestamp_seconds`, `parent_expiry_timestamp_seconds` (gauges) | none; absent when they do not apply |
 | `build_info` | `version`, `revision` |

@@ -161,6 +161,12 @@ Write, with no fields. Tries them all now, for at most 45 seconds.
 
 HTTP 409 means that a run is already going on.
 
+## `grafana/cleanup/<name>`
+
+Delete, with no fields. Requires the OpenBao `delete` capability on this path. [Check Grafana first](../operations.md#dismiss-one-overdue-cleanup).
+
+HTTP 404 means the name has no overdue cleanup, including when its record is not yet due. If a cleanup run is in progress, HTTP 409 means to try again later.
+
 ## `grafana/info` and `grafana/metrics`
 
 Read, without an OpenBao token. `info` returns `project_name`, `project_docs`, `build_version` and `build_revision`. For `metrics`, see [Metrics](metrics.md).

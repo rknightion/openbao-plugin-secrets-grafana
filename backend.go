@@ -32,7 +32,7 @@ type backend struct {
 	// covers it.
 	rotateAfter time.Time
 
-	// cleanMu lets one cleanup run at a time.
+	// cleanMu serialises cleanup runs and manual dismissals.
 	cleanMu  sync.Mutex
 	attempts attempts
 
@@ -92,6 +92,7 @@ func newBackend(version, commit string) *backend {
 			b.pathCredsKV(),
 			b.pathCleanupList(),
 			b.pathCleanupRetry(),
+			b.pathCleanupDismiss(),
 			b.pathInfo(),
 			b.pathMetrics(),
 		},

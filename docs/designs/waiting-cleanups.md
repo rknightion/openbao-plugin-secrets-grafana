@@ -40,7 +40,7 @@ The gauge can also mislead: it counts a record and its copy as two.
 *   **G4**: one record that always fails does not stop the others.
 *   **G5**: a cleanup stays in view until 30 days after its token has expired. A token with no expiry, which only a rotation can leave, stays in view for 30 days.
 
-Not a goal: deleting a record without cleaning up. Somebody would use it to silence an alert, and the credential would live on.
+Automatic cleanup still keeps an unconfirmed record until the give-up time. Only an explicit operator dismissal can stop it sooner.
 
 ## Design
 
@@ -48,8 +48,9 @@ Not a goal: deleting a record without cleaning up. Somebody would use it to sile
 | --- | --- |
 | `bao list -detailed grafana/cleanup` | One entry for each overdue cleanup, with details |
 | `bao write -f grafana/cleanup/retry` | Runs the cleanup now and returns the result |
+| `bao delete grafana/cleanup/<name>` | Dismisses one overdue cleanup |
 
-Both are forwarded from a standby to the active node.
+All three are forwarded from a standby to the active node.
 
 ### The list
 
@@ -99,7 +100,7 @@ With this change the 30 days run from the latest of the two due times and the ex
 
 ### Counting
 
-The gauge, the list and the results of `retry` count overdue cleanups, so a record and its copy are one. Both kinds of run set the gauge.
+The gauge, the list and the results of `retry` count overdue cleanups, so a record and its copy are one. A run sets the gauge, and a successful dismissal refreshes it without making any Grafana calls.
 
 ## Alternatives considered
 
