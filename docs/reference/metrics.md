@@ -16,12 +16,15 @@ reader: operator
 | `openbao_grafana_rotate_total` | `outcome` |
 | `openbao_grafana_upstream_requests_total` | `operation`, `status` |
 | `openbao_grafana_cleanup_overdue` | |
+| `openbao_grafana_parent_retirement_overdue` | |
 | `openbao_grafana_parent_usable` | |
 | `openbao_grafana_parent_rotation_due_timestamp_seconds` | |
 | `openbao_grafana_parent_expiry_timestamp_seconds` | |
 | `openbao_grafana_build_info` | `version`, `revision` |
 
 `outcome` is `success`, `rate_limited`, `skipped` or `error`. `skipped` means that `config` points at another address.
+
+`openbao_grafana_parent_retirement_overdue` is 1 if the last periodic cleanup or `cleanup/retry` left an old parent token due for deletion. It is 0 during the scheduled grace period and when no retirement is pending. Retirement does not count towards `openbao_grafana_cleanup_overdue`.
 
 The two times are missing when they do not apply: without `rotation_period`, or if the parent has no expiry. The engine learns the expiry only if `parent_identity` and `parent_token_name` are set.
 

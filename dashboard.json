@@ -963,8 +963,17 @@
             "uid": "${datasource}"
           },
           "expr": "max by (job) (openbao_grafana_cleanup_overdue{job=~\"$job\"})",
-          "legendFormat": "{{job}}",
+          "legendFormat": "{{job}} cleanups",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (job) (openbao_grafana_parent_retirement_overdue{job=~\"$job\"})",
+          "legendFormat": "{{job}} parent retirement",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

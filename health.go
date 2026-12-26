@@ -84,6 +84,10 @@ func (b *backend) configCheck(ctx context.Context, req *logical.Request, _ *fram
 		}
 	}
 
+	if cfg.Retiring != nil {
+		resp.Data["retiring_token_name"] = cfg.Retiring.TokenName
+	}
+
 	if cfg.ParentExpiresAt != 0 {
 		resp.Data["parent_expires_at"] = timestamp(cfg.ParentExpiresAt)
 	}

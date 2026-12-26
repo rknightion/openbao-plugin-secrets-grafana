@@ -346,6 +346,12 @@ func (b *backend) cleanAll(ctx context.Context, s logical.Storage) (*cleanupRun,
 		}
 	}
 
+	if cfg != nil && cfg.Retiring != nil && b.now().Unix() >= cfg.Retiring.DeleteAfter {
+		b.metrics.retirementOverdue.Set(1)
+	} else {
+		b.metrics.retirementOverdue.Set(0)
+	}
+
 	// Taken before the list, so that a failure noted from now on is kept.
 	noted := b.attempts.names()
 

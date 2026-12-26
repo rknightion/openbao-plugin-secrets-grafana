@@ -35,6 +35,17 @@ groups:
           summary: '{{ $value }} Grafana credentials of {{ $labels.job }} should be gone and are not'
           description: They may still work. "bao list -detailed grafana/cleanup" shows each one and the last error.
 
+      - alert: OpenBaoGrafanaParentRetirementOverdue
+        expr: max by (job) (openbao_grafana_parent_retirement_overdue) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Deletion of the previous Grafana parent token is overdue for {{ $labels.job }}
+          description: >-
+            Check retiring_token_name in "bao read grafana/config".
+            Run "bao write -f grafana/cleanup/retry" to retry and see any error.
+
       - alert: OpenBaoGrafanaRotationLate
         expr: time() - max by (job) (openbao_grafana_parent_rotation_due_timestamp_seconds) > 900
         for: 5m

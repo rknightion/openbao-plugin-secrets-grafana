@@ -291,6 +291,58 @@ func TestScheduledRotation(t *testing.T) {
 	}
 }
 
+func TestParentRetirementStatus(t *testing.T) {
+	m, where := rotatable(t, modeGrafana)
+	m.write("config", map[string]any{"rotation_period": "24h"})
+	m.after(24 * time.Hour)
+	m.fake.status["DELETE token"] = http.StatusForbidden
+	m.after(time.Minute)
+	m.wantMetric("openbao_grafana_parent_retirement_overdue 0")
+
+	if got := m.overdue()["old"]["retiring_parent"]; got != true {
+		t.Errorf("retiring parent during grace: %v", got)
+	}
+
+	m.after(2 * time.Minute)
+	m.wantMetric("openbao_grafana_parent_retirement_overdue 1")
+	m.wantMetric("openbao_grafana_cleanup_overdue 0")
+
+	if got := m.overdue()["old"]["retiring_parent"]; got != true {
+		t.Errorf("retiring parent after grace: %v", got)
+	}
+
+	if got := m.do(logical.ReadOperation, "config/check", nil).Data["retiring_token_name"]; got != "old" {
+		t.Errorf("retiring_token_name: %v", got)
+	}
+
+	clear(m.fake.status)
+	m.retry("0 0 0")
+	m.wantOneParent(where)
+	m.wantMetric("openbao_grafana_parent_retirement_overdue 0")
+
+	if found := m.overdue(); len(found) != 0 {
+		t.Errorf("after retry: %v", found)
+	}
+}
+
+func TestParentRetirementWriteWarning(t *testing.T) {
+	m, _ := rotatable(t, modeGrafana)
+	m.fake.status["DELETE token"] = http.StatusForbidden
+	m.write("config/rotate-root", nil)
+	m.periodic()
+	m.wantMetric("openbao_grafana_parent_retirement_overdue 1")
+
+	resp := m.write("config", map[string]any{"token": "old-value"})
+	warnings := strings.Join(resp.Warnings, "\n")
+	if !strings.Contains(warnings, "old") || !strings.Contains(warnings, "parent_token_name") || strings.Contains(warnings, "old-value") {
+		t.Error("expected a warning naming the pending token and parent_token_name, without the token value")
+	}
+
+	if m.config().Retiring == nil {
+		t.Error("expected a pending retirement")
+	}
+}
+
 func TestRotateRootDuringTheGracePeriod(t *testing.T) {
 	m, where := rotatable(t, modeGrafana)
 	m.write("config", map[string]any{"rotation_period": "24h"})

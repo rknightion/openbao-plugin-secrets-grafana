@@ -27,7 +27,7 @@ Read, write or delete. A write changes only the fields it names.
 | `include_caller_in_name` | `false` | Include part of the OpenBao caller's display name in new lease token names and identities created for the lease. See [`creds`](#grafanacredsname) for what it exposes |
 | `verify_connection` | `true` | Try the credential, and look up `parent_token_name`, before storing them. Not stored |
 
-Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. `rotation_period` needs both names, and `region` in `cloud` mode.
+Writing `token` clears `parent_identity` and `parent_token_name` unless the same write sets them. The engine warns if a previous parent token is still awaiting deletion. `rotation_period` needs both names, and `region` in `cloud` mode.
 
 Reads also show:
 
@@ -46,6 +46,7 @@ Read. Tries the parent credential in Grafana now, and fails if it is not usable.
 | `usable` | Always `true`: Grafana accepts the parent. Otherwise the request fails with the reason. This does not check every permission |
 | `parent_expires_at` | When the parent token expires, if the engine knows that it does |
 | `rotation_due` | When the engine will replace it, with `rotation_period` |
+| `retiring_token_name` | The previous parent token awaiting deletion, including during the scheduled grace period |
 
 In `cloud` mode, a 403 when reading access policies means the parent cannot read policies in that region. Roles using an existing policy, cleanup of created policies and parent rotation will fail without read access. The check does not test whether the parent can issue tokens for new policies or service accounts. Without `region`, the check does not test access policy read permission. These warnings can also appear when writing `config` with `verify_connection`. A separate warning says if the parent cannot be rotated.
 
@@ -140,7 +141,9 @@ Grafana Alloy 1.23 is a client that works. See [Give Alloy a credential](../quic
 
 ## `grafana/cleanup`
 
-List. Shows the credentials that should be gone from Grafana and are not, oldest first and at most 1000. Use `bao list -detailed grafana/cleanup` for the details:
+List. Shows up to 1000 overdue cleanups, oldest first. It also lists a previous parent token awaiting deletion, marked `retiring_parent: true`, even during the scheduled grace period. You cannot dismiss a parent retirement.
+
+For overdue cleanups, use `bao list -detailed grafana/cleanup` for the details:
 
 | Field | Meaning |
 | --- | --- |

@@ -125,6 +125,23 @@ func (b *backend) cleanupList(ctx context.Context, req *logical.Request, _ *fram
 		details[o.name] = b.describe(o, rec)
 	}
 
+	cfg, err := getConfig(ctx, req.Storage)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg != nil && cfg.Retiring != nil {
+		name := cfg.Retiring.TokenName
+		info, listed := details[name].(map[string]any)
+		if !listed {
+			names = append(names, name)
+			info = map[string]any{}
+			details[name] = info
+		}
+
+		info["retiring_parent"] = true
+	}
+
 	return withWarnings(logical.ListResponseWithInfo(names, details), warnings), nil
 }
 
