@@ -90,7 +90,9 @@ A name that contains a comma needs a list in a JSON request body: `bao write gra
 
 ## `grafana/creds/<name>`
 
-Read. Issues a credential under a renewable lease.
+Read (GET) or write (POST). Both accept the same fields and issue a new credential under a renewable lease. Grant `read` for GET or `update` for POST. Anyone with `update` on this path can issue credentials even without `read`.
+
+To send parameters in the request body, use `bao write grafana/creds/ci ttl=5m`.
 
 For a Cloud service account role with `allowed_stacks`, choose a listed stack: `bao read grafana/creds/ci stack=example`. If the role has no default `stack`, you must choose one. Roles without `allowed_stacks` refuse a `stack` parameter.
 

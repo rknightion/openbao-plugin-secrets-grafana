@@ -563,6 +563,24 @@ func TestRefusedCreateLeavesNoCleanup(t *testing.T) {
 	}
 }
 
+func TestCredsUpdate(t *testing.T) {
+	m := newMount(t).cloud()
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "stack": "example-two", "allowed_stacks": "example,example-two"})
+	m.refuse("creds/ci", map[string]any{"typo": "5m"}, "typo")
+	if _, err := m.try(logical.UpdateOperation, "data/creds/ci", nil); !errors.Is(err, logical.ErrUnsupportedOperation) {
+		t.Fatalf("KV write: got %v, want unsupported operation", err)
+	}
+	m.wantRecords(0)
+
+	lease := m.write("creds/ci", map[string]any{"ttl": "5m", "stack": "example"})
+	if lease.Secret == nil || lease.Secret.TTL != 5*time.Minute || lease.Secret.MaxTTL != 5*time.Minute {
+		t.Fatal("expected a lease limited to five minutes")
+	}
+	if lease.Data["stack"] != "example" || lease.Data["token"].(string) == "" {
+		t.Fatal("expected a service account token on the requested stack")
+	}
+}
+
 func TestCredsAsKVSecret(t *testing.T) {
 	m := newMount(t).grafana()
 	m.write("role/r", map[string]any{"basic_role": "Viewer", "ttl": "15m", "max_ttl": "1h"})

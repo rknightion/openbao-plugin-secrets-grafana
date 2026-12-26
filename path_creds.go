@@ -33,7 +33,10 @@ const (
 )
 
 func (b *backend) pathCreds() *framework.Path {
-	return credsPath("creds/", b.credsRead, "Issue a credential for a role.")
+	path := credsPath("creds/", b.credsRead, "Issue a credential for a role.")
+	path.Operations[logical.UpdateOperation] = path.Operations[logical.ReadOperation]
+
+	return path
 }
 
 // pathCredsKV is where a client that only knows KV version 2 looks for

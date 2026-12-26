@@ -144,7 +144,7 @@ Creating an identity for each lease means roles hold no upstream state: editing 
 | `config/rotate-root` | write | Replace the parent token |
 | `role/<name>` | read, write, delete | Define a role |
 | `role/` | list | List roles |
-| `creds/<name>` | read | Issue a credential |
+| `creds/<name>` | read, write | Issue a credential |
 | `data/creds/<name>` | read | The same, in the shape of a KV version 2 secret |
 | `cleanup/` | list | Credentials that should be gone from Grafana and are not |
 | `cleanup/retry` | write | Try those cleanups now |
@@ -162,6 +162,8 @@ A Cloud service account role needs a fixed `stack` or a list of `allowed_stacks`
 **`creds` response.** `token`, `token_id`, `token_name`, `credential_type`, `expires_at`, `identity_id`, plus `stack` or `region` where they apply, and where to use the token: `url` for a service account token; for an access policy token on exactly one stack, `stack_id` and the address and user name of its telemetry services. In `cloud` mode these come from the Cloud API at each request. If the parent may not see the stack (403, or a stack that is unknown), they are left out. Any other failure fails the request, so that a template never writes half a configuration by accident.
 
 A request can give `ttl`, up to the role's `max_ttl`. It then replaces both `ttl` and `max_ttl` of the role, so the expiry in Grafana follows it and the lease cannot be renewed past it.
+
+GET and POST on `creds/<name>` share validation, issuance and the response so clients can send parameters in a request body. The `update` capability alone therefore permits issuance by POST. The KV path stays read-only.
 
 **`data/creds/`** is for clients that can only read KV version 2, which put `data/` in the path themselves. It issues the same credential under the same lease and nests the answer under `data` and `metadata`. The lease stays, so a client that renews leases needs nothing else. It does not cache: a client that polls gets a new credential each time. Sharing one between reads would mean storing an issued token and ending it without a lease. The path needs its own policy.
 
