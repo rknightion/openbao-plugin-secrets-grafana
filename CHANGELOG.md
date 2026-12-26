@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.4](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.3...v0.1.4) (2026-12-26)
+
+
+### Features
+
+* allow explicit dismissal of one overdue cleanup record ([#68](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/68)) ([a4a35eb](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/a4a35eb969476e4b5fa56d8f1ce01ae4ce9727b4))
+* report scheduled retirement status separately ([#73](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/73)) ([cd9fccc](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/cd9fcccbc29eb88686fc855951a104243460c3ba))
+* support listed stack choices and POST for leased credentials ([#72](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/72)) ([9a4e40c](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/9a4e40c37a66828f02dce700c7c223e3adc7fb4d))
+
+
+### Bug Fixes
+
+* clarify permission and rotation guidance and support optional lease attribution ([#66](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/66)) ([077d88a](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/077d88ae8f1992a22f5c4ee7bbd3a0a98c1076dc))
+* **deps:** update module github.com/prometheus/common to v0.75.0 ([#57](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/57)) ([43e1d79](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/43e1d79902dbe567ef0065761dbff20034561457))
+* reconcile overdue records after a failed cleanup link ([#79](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/79)) ([0cdd7ec](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/0cdd7ec6c5b27af2064233ff6b87030702eeab45))
+
+
+### Performance Improvements
+
+* reuse resolved stacks and stop paging on exact matches ([#81](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/81)) ([55932bf](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/55932bf6420e9f379f7685f4dd4f9da9d8bf6816))
+
 ## [0.1.3](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.2...v0.1.3) (2026-12-23)
 
 
