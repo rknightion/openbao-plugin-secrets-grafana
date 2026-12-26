@@ -55,6 +55,9 @@ path "grafana/cleanup" {
 path "grafana/cleanup/retry" {
   capabilities = ["update"]
 }
+path "grafana/cleanup/*" {
+  capabilities = ["delete"]
+}
 ```
 
 ## Credentials that can outlive their lease
@@ -87,7 +90,7 @@ These limits are for access policies. We do not know of a published limit for se
 
 ## What the engine cannot clean up
 
-Before it creates anything, the engine records what it is about to create, and keeps the record until that is confirmed gone. If a deletion fails, it tries again about every minute, until 30 days after the token has expired. You can [see what is waiting](operations.md#credentials-that-could-not-be-deleted). These cases can still leave something:
+Before it creates anything, the engine records what it is about to create, and keeps the record until that is confirmed gone. If a deletion fails, it tries again about every minute, until 30 days after the token has expired, unless an operator [dismisses the overdue cleanup](operations.md#dismiss-one-overdue-cleanup). You can [see what is waiting](operations.md#credentials-that-could-not-be-deleted). These cases can still leave something:
 
 - The mount is disabled by force, or while Grafana cannot be reached.
 - The parent stays broken until 30 days after the token has expired.

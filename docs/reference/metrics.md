@@ -23,6 +23,8 @@ reader: operator
 
 `outcome` is `success`, `rate_limited`, `skipped` or `error`. `skipped` means that `config` points at another address.
 
+`openbao_grafana_cleanup_overdue` counts overdue cleanups still tracked after the last cleanup run or dismissal, including skipped cleanups. A record and its linked copy count once. See [Credentials that could not be deleted](../operations.md#credentials-that-could-not-be-deleted).
+
 The two times are missing when they do not apply: without `rotation_period`, or if the parent has no expiry. The engine learns the expiry only if `parent_identity` and `parent_token_name` are set.
 
 `openbao_grafana_parent_usable` is 1 if the last check treated the parent as usable and 0 if the check failed. A failed check can mean Grafana could not be reached or, in `grafana` mode, that the parent cannot read service accounts. The check does not test every permission; see [`config/check`](api.md#grafanaconfigcheck). The engine checks about every ten minutes, and within a minute of a request that Grafana refuses with a 401.
