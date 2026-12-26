@@ -73,7 +73,8 @@ For `service_account_token`, give exactly one of the first two:
 | `basic_role` | Create one for each lease, with the role `None`, `Viewer`, `Editor` or `Admin` |
 | `rbac_roles` | With `basic_role`: names of up to 20 existing RBAC roles to give it, such as `fixed:reports:reader`. Not in Grafana OSS |
 | `teams` | With `basic_role`: names of up to 10 existing teams that it joins. Issuing then takes about six seconds longer |
-| `stack` | Slug of the stack. Required in `cloud` mode, refused in `grafana` mode |
+| `stack` | Default stack slug. Required in `cloud` mode unless you set `allowed_stacks`. Refused in `grafana` mode |
+| `allowed_stacks` | Stack slugs callers may choose in `cloud` mode, as a list or separated by commas. Include the default `stack` if you set one |
 
 For `access_policy_token`, give `access_policy`, or both `scopes` and `realms`:
 
@@ -90,6 +91,8 @@ A name that contains a comma needs a list in a JSON request body: `bao write gra
 ## `grafana/creds/<name>`
 
 Read. Issues a credential under a renewable lease.
+
+For a Cloud service account role with `allowed_stacks`, choose a listed stack: `bao read grafana/creds/ci stack=example`. If the role has no default `stack`, you must choose one. Roles without `allowed_stacks` refuse a `stack` parameter.
 
 Give `ttl` for a shorter credential: `bao read grafana/creds/ci ttl=5m`. It can be up to the role's `max_ttl`. The token's expiry in Grafana follows it, and the lease cannot be renewed past it.
 
