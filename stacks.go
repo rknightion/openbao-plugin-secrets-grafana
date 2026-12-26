@@ -108,25 +108,33 @@ func (c *client) endpoints(ctx context.Context, stack *cloudStack) (map[string]a
 	return data, nil
 }
 
-// resolveRealms replaces the slugs of stacks with their IDs, which is what an
-// access policy takes.
-func (c *client) resolveRealms(ctx context.Context, realms []realm) ([]realm, error) {
+// resolveRealms replaces stack slugs with IDs and returns the stacks it looked
+// up, keyed by ID.
+func (c *client) resolveRealms(ctx context.Context, realms []realm) ([]realm, map[string]*cloudStack, error) {
 	resolved := make([]realm, 0, len(realms))
+	ids := make(map[string]string)
+	stacks := make(map[string]*cloudStack)
 
 	for _, item := range realms {
-		if !digitsOnly.MatchString(item.Identifier) {
-			stack, err := c.needStack(ctx, item.Identifier)
-			if err != nil {
-				return nil, err
+		if slug := item.Identifier; !digitsOnly.MatchString(slug) {
+			id, ok := ids[slug]
+			if !ok {
+				stack, err := c.needStack(ctx, slug)
+				if err != nil {
+					return nil, nil, err
+				}
+
+				id = strconv.FormatInt(stack.ID, 10)
+				ids[slug], stacks[id] = id, stack
 			}
 
-			item.Identifier = strconv.FormatInt(stack.ID, 10)
+			item.Identifier = id
 		}
 
 		resolved = append(resolved, item)
 	}
 
-	return resolved, nil
+	return resolved, stacks, nil
 }
 
 // onlyStack returns the ID of the stack that the realms cover, or "" if they
