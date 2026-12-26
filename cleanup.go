@@ -76,57 +76,78 @@ func getRecord(ctx context.Context, s logical.Storage, key string) (*cleanupReco
 	return getJSON[cleanupRecord](ctx, s, key)
 }
 
-// linkedKey also finds a copy stored before a failed backlink write.
-// Check the link to the exact original, not just the name in the key.
-func linkedKey(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) (string, error) {
-	if rec.LinkedKey != "" {
-		return rec.LinkedKey, nil
-	}
+// A restart can leave copies whose originals have no backlink. Index only
+// duplicate names on the first lookup, not all live leases on every revoke.
+func (a *attempts) copyKey(ctx context.Context, s logical.Storage, name string) (string, error) {
+	a.copiesMu.Lock()
+	defer a.copiesMu.Unlock()
 
-	keys, err := s.List(ctx, cleanupPrefix)
-	if err != nil {
-		return "", err
-	}
-
-	for _, candidate := range keys {
-		_, name, _ := strings.Cut(candidate, "-")
-		if name != rec.Name {
-			continue
-		}
-
-		if due, ok := dueOf(candidate); !ok || due >= rec.Due {
-			continue
-		}
-
-		copyKey := cleanupPrefix + candidate
-		copyRec, err := getRecord(ctx, s, copyKey)
+	if a.copies == nil {
+		keys, err := s.List(ctx, cleanupPrefix)
 		if err != nil {
 			return "", err
 		}
 
-		if copyRec != nil && copyRec.LinkedKey == key {
-			return copyKey, nil
+		first := make(map[string]string, len(keys))
+		a.copies = make(map[string]string)
+		for _, key := range keys {
+			_, candidate, ok := strings.Cut(key, "-")
+			if !ok {
+				continue
+			}
+
+			if earlier, seen := first[candidate]; seen {
+				key = min(earlier, key)
+				a.copies[candidate] = cleanupPrefix + key
+			}
+			first[candidate] = key
 		}
 	}
 
-	return "", nil
+	return a.copies[name], nil
+}
+
+func (a *attempts) invalidateCopies() {
+	a.copiesMu.Lock()
+	a.copies = nil
+	a.copiesMu.Unlock()
+}
+
+func (b *backend) linkedKey(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) (string, error) {
+	if rec.LinkedKey != "" {
+		return rec.LinkedKey, nil
+	}
+
+	copyKey, err := b.attempts.copyKey(ctx, s, rec.Name)
+	if err != nil || copyKey == "" {
+		return "", err
+	}
+
+	// The index is only a hint. Check the link to the exact original.
+	copyRec, err := getRecord(ctx, s, copyKey)
+	if err != nil || copyRec == nil || copyRec.LinkedKey != key {
+		return "", err
+	}
+
+	return copyKey, nil
 }
 
 // A successful lease retry may be the first request after a failed backlink.
-func forget(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) error {
-	linked, err := linkedKey(ctx, s, key, rec)
+func (b *backend) forgetLease(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) error {
+	linked, err := b.linkedKey(ctx, s, key, rec)
 	if err != nil {
 		return err
 	}
 
-	return forgetPair(ctx, s, key, linked)
+	rec.LinkedKey = linked
+
+	return forget(ctx, s, key, rec)
 }
 
-// listOverdue already selects the earliest copy, so its callers can delete
-// the pair without scanning the queue again for each record.
-func forgetPair(ctx context.Context, s logical.Storage, key, linked string) error {
-	if linked != "" {
-		if err := s.Delete(ctx, linked); err != nil {
+// forget deletes a record and the one it is linked to.
+func forget(ctx context.Context, s logical.Storage, key string, rec *cleanupRecord) error {
+	if rec.LinkedKey != "" {
+		if err := s.Delete(ctx, rec.LinkedKey); err != nil {
 			return err
 		}
 	}
@@ -142,7 +163,7 @@ func (b *backend) queueNow(ctx context.Context, s logical.Storage, key string, r
 		return nil
 	}
 
-	linked, err := linkedKey(ctx, s, key, rec)
+	linked, err := b.linkedKey(ctx, s, key, rec)
 	if err != nil {
 		return err
 	}
@@ -157,13 +178,20 @@ func (b *backend) queueNow(ctx context.Context, s logical.Storage, key string, r
 	early.Due = now
 	early.LinkedKey = key
 
+	// Either failed write can leave a copy without a backlink. Rebuild
+	// from storage on the next lookup, just as after a restart.
 	if err := putJSON(ctx, s, early.key(), &early); err != nil {
+		b.attempts.invalidateCopies()
 		return err
 	}
 
 	rec.LinkedKey = early.key()
+	if err := putJSON(ctx, s, key, rec); err != nil {
+		b.attempts.invalidateCopies()
+		return err
+	}
 
-	return putJSON(ctx, s, key, rec)
+	return nil
 }
 
 // cleanUp makes sure that what the record names does not exist. It returns nil
@@ -230,6 +258,9 @@ func (c *client) deleteTokenByName(ctx context.Context, t target, identityID, na
 type attempts struct {
 	mu     sync.Mutex
 	byName map[string]attempt
+
+	copiesMu sync.Mutex
+	copies   map[string]string
 }
 
 type attempt struct {
@@ -487,7 +518,7 @@ func (b *backend) runRecord(ctx, limited context.Context, s logical.Storage, cfg
 
 		run.cleaned++
 
-		return true, forgetPair(ctx, s, key, rec.LinkedKey)
+		return true, forget(ctx, s, key, rec)
 	}
 
 	b.Logger().Warn("cleanup failed; will try again", "name", rec.Name, "error", err)
@@ -528,7 +559,7 @@ func (b *backend) giveUp(ctx context.Context, s logical.Storage, key string, rec
 	b.Logger().Error("giving up on a cleanup after 30 days; look for it by hand", "name", rec.Name, "place", rec.place())
 	run.gaveUp = append(run.gaveUp, rec.Name+" in "+rec.place())
 
-	return forgetPair(ctx, s, key, rec.LinkedKey)
+	return forget(ctx, s, key, rec)
 }
 
 // affectsAll reports whether a failure would meet every call to the same place.
