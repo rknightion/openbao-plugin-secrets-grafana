@@ -7,7 +7,7 @@ golangci_lint_version := "2.15.0"
 x_tools_version := "0.53.0"
 
 # renovate: datasource=go depName=golang.org/x/vuln
-govulncheck_version := "1.10.0"
+govulncheck_version := "1.11.0"
 
 tools := justfile_directory() / ".tools"
 export PATH := tools + ":" + env('PATH')
