@@ -45,21 +45,43 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
-          # RELEASE_TAG is interpolated into a multi-line `tags: |` block
-          # further down. A dispatch input containing a newline, comma, or
-          # unexpected characters could split or append an arbitrary extra
-          # image tag, so reject anything that isn't a single line matching a
-          # strict semver tag.
-          if [[ "$(printf '%s' "$RELEASE_TAG" | wc -l)" -ne 0 ]] || ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::resolved tag '$RELEASE_TAG' is not a single line matching strict semver -- refusing to build/push" >&2
+          set -euo pipefail
+          # RELEASE_TAG becomes the git tag checked out here and the image tag
+          # written by publish. Reject anything that isn't a single line
+          # matching vX.Y.Z or vX.Y.Z-rc.N.
+          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
+          if [[ "$(printf '%s' "${RELEASE_TAG:-}" | wc -l)" -ne 0 ]] || ! [[ "${RELEASE_TAG:-}" =~ $tag_re ]]; then
+            echo "::error::resolved tag '${RELEASE_TAG:-}' is not a single line matching $tag_re -- refusing to build/push" >&2
             exit 1
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
+      # Qualify the ref so a same-named branch cannot take precedence over the
+      # release tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.tag.outputs.tag }}
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
           persist-credentials: false
+
+      - name: Resolve build metadata
+        id: meta
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected checked-out commit '$commit' for tag ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          if [ "${EVENT_NAME:-}" = "release" ] && [ "$commit" != "${EVENT_SHA:-}" ]; then
+            echo "::error::checked-out tag ${RELEASE_TAG} resolved to ${commit}, which differs from release event commit ${EVENT_SHA:-}" >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -67,14 +89,6 @@ jobs:
           # A release build never reads the shared module/build cache, so a
           # poisoned cache entry from another workflow cannot reach a release.
           cache: false
-
-      - name: Resolve build metadata
-        id: meta
-        env:
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build binaries
         # Deliberately NOT injecting a build date or build user. OpenBao pins
