@@ -1,4 +1,24 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "prFooter": "Task: none, dependency update"
+  "prFooter": "Task: none, dependency update",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track pinned tool and container versions in justfile.",
+      "managerFilePatterns": ["/^justfile$/"],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?\\s*\\r?\\n[A-Za-z0-9_]+\\s*:=\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "extractVersionTemplate": "^v?(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the OpenBao version matrix pin in ci.yml so it moves with the justfile pin.",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?\\s*\\r?\\n[ \\t]*-[ \\t]*['\"]?(?<currentValue>[^'\"\\s]+)['\"]?"
+      ],
+      "extractVersionTemplate": "^v?(?<version>.+)$"
+    }
+  ]
 }
