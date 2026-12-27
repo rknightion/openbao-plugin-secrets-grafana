@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-golangci_lint_version := "2.15.0"
+golangci_lint_version := "2.16.0"
 
 # renovate: datasource=go depName=golang.org/x/tools
 x_tools_version := "0.53.0"
