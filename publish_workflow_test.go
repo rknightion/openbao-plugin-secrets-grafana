@@ -25,13 +25,19 @@ type publishStep struct {
 
 func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 	t.Helper()
+	return readJobSteps(t, yamlText, "publish")
+}
+
+func readJobSteps(t *testing.T, yamlText, jobKey string) []publishStep {
+	t.Helper()
 
 	lines := strings.Split(yamlText, "\n")
-	inPublishJob := false
+	inTargetJob := false
 	inStepsBlock := false
 	inMultilineRun := false
 	runColumn := 0
 	activeMap := ""
+	header := jobKey + ":"
 
 	var result []publishStep
 	var active *publishStep
@@ -50,9 +56,9 @@ func readPublishSteps(t *testing.T, yamlText string) []publishStep {
 		trimmed := strings.TrimSpace(line)
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 
-		if !inPublishJob {
-			if indent == 2 && trimmed == "publish:" {
-				inPublishJob = true
+		if !inTargetJob {
+			if indent == 2 && trimmed == header {
+				inTargetJob = true
 			}
 			continue
 		}
@@ -631,6 +637,248 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected verify step to reject IMAGE_DIGEST=%q, but it succeeded:\n%s", badDigest, out)
 			}
+		}
+	})
+}
+
+func TestPublishWorkflowBuildRefAndCommitGuard(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile(filepath.Join(".github", "workflows", "publish.yml"))
+	if err != nil {
+		t.Fatalf("read publish.yml: %v", err)
+	}
+
+	buildSteps := readJobSteps(t, string(content), "build")
+	if len(buildSteps) == 0 {
+		t.Fatal("build job contains no steps")
+	}
+
+	tagPos, tagStep, found := findStep(buildSteps, "Resolve tag")
+	if !found {
+		t.Fatal("build job must declare a 'Resolve tag' step")
+	}
+	if tagStep.id != "tag" {
+		t.Fatalf("Resolve tag id = %q, expected %q", tagStep.id, "tag")
+	}
+
+	checkoutPos := -1
+	var checkoutStep publishStep
+	for idx, step := range buildSteps {
+		if strings.HasPrefix(step.uses, "actions/checkout@") {
+			checkoutPos = idx
+			checkoutStep = step
+			break
+		}
+	}
+	if checkoutPos <= tagPos {
+		t.Fatalf("actions/checkout (pos %d) must follow Resolve tag (pos %d)", checkoutPos, tagPos)
+	}
+	if got, want := checkoutStep.with["ref"], "refs/tags/${{ steps.tag.outputs.tag }}"; got != want {
+		t.Fatalf("build checkout ref = %q, want %q", got, want)
+	}
+	if got := checkoutStep.with["persist-credentials"]; got != "false" {
+		t.Fatalf("build checkout persist-credentials = %q, want %q", got, "false")
+	}
+
+	metaPos, metaStep, found := findStep(buildSteps, "Resolve build metadata")
+	if !found {
+		t.Fatal("build job must declare a 'Resolve build metadata' step")
+	}
+	if metaStep.id != "meta" {
+		t.Fatalf("Resolve build metadata id = %q, expected %q", metaStep.id, "meta")
+	}
+	buildPos, _, found := findStep(buildSteps, "Build binaries")
+	if !found {
+		t.Fatal("build job must declare a 'Build binaries' step")
+	}
+	if metaPos <= checkoutPos || metaPos >= buildPos {
+		t.Fatalf("Resolve build metadata (pos %d) must sit between checkout (%d) and Build binaries (%d)", metaPos, checkoutPos, buildPos)
+	}
+	if got, want := metaStep.env["EVENT_NAME"], "${{ github.event_name }}"; got != want {
+		t.Fatalf("meta env EVENT_NAME = %q, want %q", got, want)
+	}
+	if got, want := metaStep.env["EVENT_SHA"], "${{ github.sha }}"; got != want {
+		t.Fatalf("meta env EVENT_SHA = %q, want %q", got, want)
+	}
+
+	t.Run("accepts only stable and rc semver tags", func(t *testing.T) {
+		t.Parallel()
+
+		inputs := []struct {
+			label   string
+			value   string
+			invalid bool
+		}{
+			{label: "stable", value: "v0.2.0"},
+			{label: "large semver", value: "v10.20.30"},
+			{label: "rc tag", value: "v0.2.0-rc.1"},
+			{label: "double-digit rc", value: "v0.1.4-rc.15"},
+			{label: "blank", value: "", invalid: true},
+			{label: "no leading v", value: "0.2.0", invalid: true},
+			{label: "trailing newline", value: "v0.2.0\n", invalid: true},
+			{label: "two lines", value: "v0.2.0\nv0.2.1", invalid: true},
+			{label: "carriage return", value: "v0.2.0\r", invalid: true},
+			{label: "non-rc prerelease", value: "v0.2.0-beta.1", invalid: true},
+			{label: "trailing dots", value: "v0.2.0..", invalid: true},
+			{label: "full ref passed as tag", value: "refs/tags/v0.2.0", invalid: true},
+			{label: "rc without number", value: "v0.2.0-rc.", invalid: true},
+			{label: "rc with extra suffix", value: "v0.2.0-rc.1.extra", invalid: true},
+		}
+
+		for _, item := range inputs {
+			t.Run(item.label, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				outPath := filepath.Join(dir, "out")
+				if err := os.WriteFile(outPath, nil, 0o600); err != nil {
+					t.Fatalf("create output file: %v", err)
+				}
+				cmd := exec.CommandContext(t.Context(), "bash", "-c", tagStep.run)
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(),
+					"GITHUB_OUTPUT="+outPath,
+					"RELEASE_TAG="+item.value,
+				)
+				combined, err := cmd.CombinedOutput()
+				if item.invalid {
+					if err == nil {
+						t.Fatalf("Resolve tag unexpectedly accepted %q:\n%s", item.value, combined)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Resolve tag rejected %q: %v\n%s", item.value, err, combined)
+				}
+				outputs := loadGitHubOutput(t, outPath)
+				if outputs["tag"] != item.value {
+					t.Fatalf("output tag = %q, want %q", outputs["tag"], item.value)
+				}
+			})
+		}
+	})
+
+	t.Run("enforces commit match on release events only", func(t *testing.T) {
+		t.Parallel()
+
+		workDir := t.TempDir()
+		gitExec := func(args ...string) string {
+			t.Helper()
+			cmdArgs := append([]string{
+				"-c", "commit.gpgsign=false",
+				"-c", "tag.gpgsign=false",
+				"-c", "user.name=CI Test",
+				"-c", "user.email=ci-test@example.com",
+			}, args...)
+			cmd := exec.CommandContext(t.Context(), "git", cmdArgs...)
+			cmd.Dir = workDir
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+
+		gitExec("init")
+		if err := os.WriteFile(filepath.Join(workDir, "marker.txt"), []byte("v1\n"), 0o600); err != nil {
+			t.Fatalf("write marker: %v", err)
+		}
+		gitExec("add", "marker.txt")
+		gitExec("commit", "-m", "commit one")
+		taggedSHA := gitExec("rev-parse", "HEAD")
+
+		if err := os.WriteFile(filepath.Join(workDir, "marker.txt"), []byte("v2\n"), 0o600); err != nil {
+			t.Fatalf("write marker: %v", err)
+		}
+		gitExec("add", "marker.txt")
+		gitExec("commit", "-m", "commit two")
+		otherSHA := gitExec("rev-parse", "HEAD")
+
+		gitExec("checkout", "--detach", taggedSHA)
+
+		scenarios := []struct {
+			label       string
+			event       string
+			sha         string
+			tag         string
+			expectFail  bool
+			wantVersion string
+		}{
+			{
+				label:       "release event with matching commit",
+				event:       "release",
+				sha:         taggedSHA,
+				tag:         "v0.2.0",
+				wantVersion: "0.2.0",
+			},
+			{
+				label:      "release event with mismatched commit fails",
+				event:      "release",
+				sha:        otherSHA,
+				tag:        "v0.2.0",
+				expectFail: true,
+			},
+			{
+				label:      "release event with missing commit fails",
+				event:      "release",
+				sha:        "",
+				tag:        "v0.2.0",
+				expectFail: true,
+			},
+			{
+				label:       "workflow_dispatch permits differing event SHA",
+				event:       "workflow_dispatch",
+				sha:         otherSHA,
+				tag:         "v0.2.0",
+				wantVersion: "0.2.0",
+			},
+			{
+				label:       "workflow_run auto-rc permits differing event SHA",
+				event:       "workflow_run",
+				sha:         otherSHA,
+				tag:         "v0.2.0-rc.1",
+				wantVersion: "0.2.0-rc.1",
+			},
+		}
+
+		for _, sc := range scenarios {
+			t.Run(sc.label, func(t *testing.T) {
+				t.Parallel()
+
+				outPath := filepath.Join(t.TempDir(), "out")
+				if err := os.WriteFile(outPath, nil, 0o600); err != nil {
+					t.Fatalf("create output file: %v", err)
+				}
+				cmd := exec.CommandContext(t.Context(), "bash", "-c", metaStep.run)
+				cmd.Dir = workDir
+				cmd.Env = append(os.Environ(),
+					"GITHUB_OUTPUT="+outPath,
+					"RELEASE_TAG="+sc.tag,
+					"EVENT_NAME="+sc.event,
+					"EVENT_SHA="+sc.sha,
+				)
+				combined, err := cmd.CombinedOutput()
+				if sc.expectFail {
+					if err == nil {
+						t.Fatalf("Resolve build metadata unexpectedly succeeded:\n%s", combined)
+					}
+					if outputs := loadGitHubOutput(t, outPath); len(outputs) != 0 {
+						t.Fatalf("expected no outputs on failure, got %v", outputs)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Resolve build metadata failed: %v\n%s", err, combined)
+				}
+				outputs := loadGitHubOutput(t, outPath)
+				if outputs["commit"] != taggedSHA {
+					t.Fatalf("output commit = %q, want %q", outputs["commit"], taggedSHA)
+				}
+				if outputs["version"] != sc.wantVersion {
+					t.Fatalf("output version = %q, want %q", outputs["version"], sc.wantVersion)
+				}
+			})
 		}
 	})
 }
