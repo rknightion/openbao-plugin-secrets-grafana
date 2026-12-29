@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.4...v0.1.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* explain stack selection refusals and rollback requirements ([#113](https://github.com/rknightion/openbao-plugin-secrets-grafana/issues/113)) ([f4e8012](https://github.com/rknightion/openbao-plugin-secrets-grafana/commit/f4e8012c4a93044f00550f69ac86cc2a2b7d3e78))
+
 ## [0.1.4](https://github.com/rknightion/openbao-plugin-secrets-grafana/compare/v0.1.3...v0.1.4) (2026-12-27)
 
 
