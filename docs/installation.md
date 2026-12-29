@@ -76,7 +76,13 @@ Register the new version next to the old one, move the mount to it, and reload i
 
 3. `bao read grafana/info` shows the version that runs.
 
-The configuration, roles and leases stay. To go back, tune the mount to the old version and reload again.
+The configuration, roles and leases stay in storage. Before going back, check that the older version supports the settings and requests you use. Then tune the mount to the old version and reload again.
+
+!!! warning "Rolling back from v0.1.4 to v0.1.3"
+
+    Before rolling back, set a default `stack` on any Grafana Cloud service account role that uses `allowed_stacks` without a default. Otherwise, v0.1.3 cannot issue credentials for that role.
+
+    Switch callers from `bao write` (POST) to `bao read` (GET) on `grafana/creds/<name>` and stop passing `stack` on credential requests. v0.1.3 does not support POST or per-request stack selection.
 
 In a cluster:
 
