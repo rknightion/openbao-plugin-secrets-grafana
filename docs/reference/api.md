@@ -95,7 +95,7 @@ Read (GET) or write (POST). Both accept the same fields and issue a new credenti
 
 To send parameters in the request body, use `bao write grafana/creds/ci ttl=5m`.
 
-For a Cloud service account role with `allowed_stacks`, choose a listed stack: `bao read grafana/creds/ci stack=example`. If the role has no default `stack`, you must choose one. Roles without `allowed_stacks` refuse a `stack` parameter.
+For a Cloud service account role with `allowed_stacks`, choose a listed stack: `bao read grafana/creds/ci stack=example`. If the role has no default `stack`, you must choose one. If you omit a required stack or choose one outside the list, the error shows the allowed stacks in sorted order. Roles without `allowed_stacks` refuse a `stack` parameter, even if it matches their fixed stack.
 
 Give `ttl` for a shorter credential: `bao read grafana/creds/ci ttl=5m`. It can be up to the role's `max_ttl`. The token's expiry in Grafana follows it, and the lease cannot be renewed past it.
 
