@@ -79,6 +79,11 @@ jobs:
           just-version: '1.60.0'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - run: just image
+      - name: Check the image entrypoint
+        run: |
+          output=$(docker run --rm --platform linux/amd64 openbao-plugin-secrets-grafana:dev --version)
+          echo "$output"
+          test "$output" = 'openbao-plugin-secrets-grafana dev (commit unknown)'
 
   integration:
     runs-on: ubuntu-latest

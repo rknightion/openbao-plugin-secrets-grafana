@@ -488,6 +488,8 @@ jobs:
         env:
           IMAGE: ghcr.io/rknightion/openbao-plugin-secrets-grafana
           IMAGE_DIGEST: ${{ steps.index.outputs.digest || steps.guard.outputs.image_digest }}
+          RELEASE_TAG: ${{ needs.build.outputs.release-tag }}
+          BUILD_COMMIT: ${{ needs.build.outputs.source-commit }}
         run: |
           set -euo pipefail
           if ! [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -526,6 +528,12 @@ jobs:
               exit 1
             fi
             echo "verified: ${platform} image binary matches checksums.txt (${expected})"
+
+            if [[ "$platform" == linux/amd64 ]]; then
+              output=$(docker run --rm --platform "$platform" "$image_ref" --version)
+              echo "$output"
+              test "$output" = "openbao-plugin-secrets-grafana ${RELEASE_TAG#v} (commit ${BUILD_COMMIT})"
+            fi
           done
           echo "digest=${IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
 
