@@ -87,11 +87,17 @@ func TestIssueAndRevoke(t *testing.T) {
 
 func TestCredsStackSelection(t *testing.T) {
 	m := newMount(t).cloud()
-	m.write("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example,example-two"})
+	m.write("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example-two,example"})
 	before := m.fake.callCount()
-	for _, data := range []map[string]any{nil, {"stack": "other"}} {
-		if _, err := m.try(logical.ReadOperation, "creds/ci", data); !isBadRequest(err) {
-			t.Fatalf("request %v: got %v, want 400", data, err)
+	for _, tc := range []struct {
+		data map[string]any
+		want string
+	}{
+		{nil, "stack is required; choose one of the role's allowed_stacks: example, example-two"},
+		{map[string]any{"stack": "other"}, "stack must be in the role's allowed_stacks: example, example-two"},
+	} {
+		if _, err := m.try(logical.ReadOperation, "creds/ci", tc.data); !isBadRequest(err) || err.Error() != tc.want {
+			t.Errorf("request %v: got %v, want 400: %s", tc.data, err, tc.want)
 		}
 	}
 	if m.fake.callCount() != before {
@@ -125,9 +131,17 @@ func TestCredsStackRestrictions(t *testing.T) {
 	newMount(t).grafana().refuse("role/ci", map[string]any{"basic_role": "Viewer", "allowed_stacks": "example"}, "cloud")
 
 	m.write("role/ci", map[string]any{"basic_role": "Viewer", "stack": "example"})
-	if _, err := m.try(logical.ReadOperation, "creds/ci", map[string]any{"stack": "other"}); !isBadRequest(err) {
-		t.Fatalf("fixed role: got %v, want 400", err)
+	before := m.fake.callCount()
+	for _, stack := range []string{"example", "other"} {
+		const want = "this role does not accept a stack parameter"
+		if _, err := m.try(logical.ReadOperation, "creds/ci", map[string]any{"stack": stack}); !isBadRequest(err) || err.Error() != want {
+			t.Errorf("fixed role with stack %q: got %v, want 400: %s", stack, err, want)
+		}
 	}
+	if m.fake.callCount() != before {
+		t.Fatal("refused requests reached Grafana")
+	}
+	m.wantRecords(0)
 }
 
 func TestCallerAttributedNames(t *testing.T) {
