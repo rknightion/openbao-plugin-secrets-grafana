@@ -575,6 +575,8 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 				verifyCmd.Env = append(baseEnv,
 					"GITHUB_OUTPUT="+verifyOutput,
 					"IMAGE_DIGEST="+outputs["image_digest"],
+					"BUILD_COMMIT=abc123",
+					"FAKE_VERSION=openbao-plugin-secrets-grafana "+strings.TrimPrefix(tc.tag, "v")+" (commit abc123)",
 				)
 				verifyOut, err := verifyCmd.CombinedOutput()
 				if err != nil {
@@ -594,6 +596,13 @@ func TestPublishWorkflowOverwriteGuard(t *testing.T) {
 				}, "\n") + "\n"
 				if string(rawPulls) != wantPulls {
 					t.Fatalf("docker pulls during partial recovery =\n%s\nwant:\n%s", rawPulls, wantPulls)
+				}
+
+				wrongVersion := exec.CommandContext(t.Context(), "bash", "-c", verifyStep.run)
+				wrongVersion.Dir = tmp
+				wrongVersion.Env = append(verifyCmd.Env, "FAKE_VERSION=openbao-plugin-secrets-grafana dev (commit unknown)")
+				if out, err := wrongVersion.CombinedOutput(); err == nil {
+					t.Fatalf("verify accepted a development image during recovery:\n%s", out)
 				}
 			}
 
@@ -1017,6 +1026,11 @@ case "${1:-}" in
       esac
     done
     printf '%s %s\n' "$platform" "$ref" >> "${FAKE_DOCKER_PULLS_LOG}"
+    exit 0
+    ;;
+  run)
+    [[ "$*" == "run --rm --platform linux/amd64 ${IMAGE}@${IMAGE_DIGEST} --version" ]]
+    echo "$FAKE_VERSION"
     exit 0
     ;;
   create)
