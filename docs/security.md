@@ -55,6 +55,10 @@ path "grafana/cleanup" {
 path "grafana/cleanup/retry" {
   capabilities = ["update"]
 }
+# Dismiss an overdue cleanup only after checking Grafana.
+path "grafana/cleanup/*" {
+  capabilities = ["delete"]
+}
 ```
 
 ## Credentials that can outlive their lease

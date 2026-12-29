@@ -135,15 +135,23 @@ func (b *backend) credsRead(ctx context.Context, req *logical.Request, d *framew
 		return nil, err
 	}
 
+	stackChoices := func() string {
+		return strings.Join(slices.Sorted(slices.Values(r.AllowedStacks)), ", ")
+	}
+
 	if len(sentFields(d, "stack")) > 0 {
+		if len(r.AllowedStacks) == 0 {
+			return nil, badRequest("this role does not accept a stack parameter")
+		}
+
 		stack := d.Get("stack").(string)
 		if !slices.Contains(r.AllowedStacks, stack) {
-			return nil, badRequest("stack must be in the role's allowed_stacks")
+			return nil, badRequest("stack must be in the role's allowed_stacks: %s", stackChoices())
 		}
 
 		t.Stack = stack
 	} else if len(r.AllowedStacks) > 0 && t.Stack == "" {
-		return nil, badRequest("stack is required: choose one of the role's allowed_stacks")
+		return nil, badRequest("stack is required; choose one of the role's allowed_stacks: %s", stackChoices())
 	}
 
 	stem := name
