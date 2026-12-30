@@ -110,24 +110,10 @@ jobs:
           BAO_VERSION: ${{ matrix.bao_version }}
         run: just test-integration "$BAO_VERSION"
 
-  # The lines a pull request adds carry no identifier, email address, public address or credential
-  # shape. The reusable fails on any event but pull_request, so it runs on pull requests only.
-  # Check run: `privacy-sweep / Privacy sweep`.
-  privacy-sweep:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
+  # Pull requests run enforcing Zizmor with annotations inside pr-metadata.yml; keep this
+  # push caller on main so Code Scanning continues receiving Zizmor SARIF uploads.
   zizmor:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       security-events: write
@@ -138,7 +124,7 @@ jobs:
 
   ci-success:
     if: always()
-    needs: [test, image, integration, privacy-sweep, dependency-review, zizmor]
+    needs: [test, image, integration, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -146,9 +132,11 @@ jobs:
       - name: Check results
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
           TEST: ${{ needs.test.result }}
           IMAGE: ${{ needs.image.result }}
           INTEGRATION: ${{ needs.integration.result }}
+          ZIZMOR: ${{ needs.zizmor.result }}
         run: |
           if grep -q '"result": *"failure"\|"result": *"cancelled"' <<< "$NEEDS"; then
             echo "::error::a required job failed"
@@ -158,18 +146,13 @@ jobs:
             echo "::error::test: ${TEST}, image: ${IMAGE}, integration: ${INTEGRATION}; all must succeed"
             exit 1
           fi
-          echo "all jobs passed"
-
-      # A skipped job reports success, so on a pull request the pull request checks must have
-      # actually run and passed.
-      - name: Fail if a pull request check did not run
-        if: ${{ always() && github.event_name == 'pull_request' }}
-        env:
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
-          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
-          ZIZMOR: ${{ needs.zizmor.result }}
-        run: |
-          if [[ "$PRIVACY_SWEEP" != "success" || "$DEPENDENCY_REVIEW" != "success" || "$ZIZMOR" != "success" ]]; then
-            echo "privacy-sweep: ${PRIVACY_SWEEP}, dependency-review: ${DEPENDENCY_REVIEW}, zizmor: ${ZIZMOR}; all must pass on a pull request"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ "$ZIZMOR" != "skipped" ]]; then
+              echo "::error::zizmor: ${ZIZMOR}; expected skipped on a pull request"
+              exit 1
+            fi
+          elif [[ "$ZIZMOR" != "success" ]]; then
+            echo "::error::zizmor: ${ZIZMOR}; must succeed"
             exit 1
           fi
+          echo "all jobs passed"
