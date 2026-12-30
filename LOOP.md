@@ -6,6 +6,7 @@ ci-budget: 5m
 grafana-stack: none
 tracker: github
 landing: pr
+guarded-paths: backend.go, cleanup.go, client.go, fields.go, grants.go, path_cleanup.go, path_config.go, path_creds.go, path_roles.go, path_rotate_root.go, secret_token.go, stacks.go, Containerfile, .github/privacy/**, .github/workflows/arm-automerge.yml, .github/workflows/auto-rc.yml, .github/workflows/ghcr-cleanup.yml, .github/workflows/publish.yml, .github/workflows/release-please.yml, LOOP.md
 
 Public repository and credential broker: no real organisation, stack or account identifiers, tokens, email addresses or
 private hostnames in any issue, pull request or document. Run `just` with stdin from `/dev/null`.
